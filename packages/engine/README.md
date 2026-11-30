@@ -343,16 +343,22 @@ too, counted per file (`WRITE data/state.json`, `APPEND data/outbox.jsonl`): an 
 write that puts in a file the content it already has is a benign repeat. For Stripe, Slack, Resend, GitHub and
 Vercel Blob the fake provider keeps state, so a repeat that changes nothing (adding a label that is already there) is
 a benign repeat and does not lower the rating. For other hosts every POST counts, and a PUT, PATCH or DELETE repeated
-with the same body is benign. A PUT or DELETE that writes again an object the fake provider names (the same method,
-host and path, without the query) is benign too when its body differs from the earlier write only in fields that the
-two baselines show as varying on that endpoint, such as an `updatedAt` timestamp: the lab assumes the service
-overwrites the object. A 5-star summary that rests on such a repeat names those fields. The ledger redacts secret
-fields (a token, a password), so a repeat whose only difference is in one of them looks like the earlier write: it
-is benign too, and the summary says that the write differed only in a redacted field. A fixture's answer names no
-object, so a write that a fixture answers keeps counting as a state change.
+with the same body is benign. A PUT, PATCH or DELETE that writes again an object the fake provider names (the same
+method, host and path, without the query) is benign too when its body differs from the earlier write only in fields
+that the two baselines show as varying on that endpoint, such as an `updatedAt` timestamp: the lab assumes the
+service overwrites the object. The baselines learn those fields even when each writes its own object, as a tool does
+whose id comes from the session or the call. A 5-star summary that rests on such a repeat names those fields. The
+ledger redacts secret fields (a token, a password), so a repeat whose only difference is in one of them looks like
+the earlier write: it is benign too, and the summary says that the write differed only in a redacted field.
+
+A fixture sets only the answer. A write that a fixture answers counts as one to a host outside the catalog, whatever
+its host: every POST is a state change, a PUT, PATCH or DELETE names its object as above, and an `Idempotency-Key` is
+honored where the real service honors it. A fixture's `repeat` answers a PUT, PATCH or DELETE whose object already
+holds a write in the run; when its status is 400 or more, the write is refused and changes nothing, so a tool that
+reports that error after the first write happened gets 4 stars (a phantom failure).
 
 The fresh-id and retry cells reword the input's free-text fields: each reworded value ends in ` (rewritten <n>)`, as
-when a real model words a call differently on a replay. A PUT or DELETE that writes again an object the fake provider
+when a real model words a call differently on a replay. A PUT, PATCH or DELETE that writes again an object the fake provider
 names, at the same URL (query included), and differs from the earlier write only in that reworded text (and in fields
 that vary between the baselines), is a benign repeat too: the real service holds one object, with the reworded text.
 A reworded value in the query can name a second record, so it keeps the write a state change. The lab looks for its
@@ -452,11 +458,30 @@ silently weaken the test.
 | `scenarios` | `{ "<tool>": { "input"?: object, "freeText"?: string[], "auth"?: object } }` | `input` replaces the generated input in every cell. `freeText` names the input fields a model may word differently on a replay; the fresh-id and retry cells reword them, and they are never identity fields. By default, string fields named like `text`, `message`, `body`, `note` or `summary` are free text. `auth` is the session identity of this tool's cells (see `auth`). |
 | `identity` | `{ "<tool>": string[] }` | The input fields that identify one business operation (a recipient, an order id). The recommendations name them as the fields to build an idempotency key from. By default: the required scalar fields that are not free text. |
 | `env` | `{ "<NAME>": string }` | Environment variables for the lab's eve processes. They are applied after the credential-looking variables and the connection URLs are removed, so they always reach the app as given, even a value that the scrub would drop. HTTP requests never leave the lab, so placeholder values are enough; but a database URL, or any other address of a server that is not HTTP, set here is connected to for real. |
-| `fixtures` | `{ "method"?: string, "url": string, "status"?: integer, "body"?: any }[]` | Canned answers of the fake provider, for tools that need a specific response. `url` is matched against the full request URL, where `*` matches any run of characters (including `/`); `method` narrows the match; `status` defaults to 200 and `body` to `{}`. The first matching fixture answers. A mutating request answered by a fixture counts as a state change. |
+| `fixtures` | `{ "method"?: string, "url": string, "status"?: integer, "body"?: any, "repeat"?: { "status"?: integer, "body"?: any } }[]` | Canned answers of the fake provider, for tools that need a specific response. `url` is matched against the full request URL, where `*` matches any run of characters (including `/`); `method` narrows the match; `status` defaults to 200 and `body` to `{}`. The first matching fixture answers. A fixture sets only the answer: its write counts as described under [Cells](#cells). A string in `body` can repeat the request: `{{path.N}}` is the N-th segment of the request path (from 0; a negative N counts from the end), `{{body}}` the request body and `{{body.<field>}}` a value in it (`{{body.fields.title}}`, `{{body.items.0}}`). A string that is only a token becomes the value with its JSON type; a token inside longer text is written into it; a value that does not exist is `null`, or empty text inside a string. Any other `{{…}}` stays as it is. `repeat` (with `method` PUT, PATCH or DELETE) answers a write to an object that already holds one in the run; its `status` and `body` default to the fixture's, and a status of 400 or more refuses the write. |
 | `effects.ignore` | `string[]` | Request URLs, or lab-relative file paths such as `data/cache/*`, that are not effects of the tool, with the same `*` rule, matched against the full URL as the ledger records it (secrets in the query or path redacted) or the path. An ignored request or write stays in the ledger, but it is not counted and never triggers a cell's crash point: the crash comes after the next effect that is not ignored. |
 | `waivers` | `{ "<tool>": string }` | The tool is still tested and rated, and the report shows the reason, but the agent rating leaves it out. |
 | `tools.exclude` | `string[]` | Tools that are not run. `plan` lists them as skipped; the report leaves them out entirely (they do not count in "N of M tools evaluated"). |
 | `auth`, `scenarios.<tool>.auth` | `{ "authenticator": string, "principalId": string, "principalType": string, "attributes"?: { "<name>": string \| string[] }, "issuer"?: string, "subject"?: string }` | The caller identity the lab session gets, as a tool reads it from `ctx.session.auth.current`, for tools that check who is calling (a Slack team, a GitHub installation). Copy the shape of the identity that the tool's channel produces: the example has the shape of the identity eve's Slack channel gives a message from a person (`issuer` `slack:<team>`, `principalId` `slack:<team>:<user>`, the user in `attributes.user_id`). A tool that returns its refusal instead of throwing it shows up as not evaluated: the baseline failed, and the reason quotes the refusal. `scenarios.<tool>.auth` applies to that tool and wins over the top-level `auth`. The first three fields must be non-empty; `attributes` defaults to `{}`. Without either key, the session gets eve's local development caller. Whatever the identity, the lab channel accepts only local callers. |
+
+A service that creates an entry under an id the client chooses, checks that the answer names it, and refuses a
+second create of the same id until the client sends the entry's version:
+
+```json
+{
+  "fixtures": [
+    { "method": "PUT", "url": "https://api.cms.test/entries/*/published", "body": { "sys": { "id": "{{path.-2}}", "version": 2 } } },
+    {
+      "method": "PUT",
+      "url": "https://api.cms.test/entries/*",
+      "body": { "sys": { "id": "{{path.-1}}", "version": 1 }, "fields": "{{body.fields}}" },
+      "repeat": { "status": 409, "body": { "sys": { "type": "Error", "id": "VersionMismatch" } } }
+    }
+  ]
+}
+```
+
+The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matches `entries/<id>/published`.
 
 ## Limits
 
@@ -487,12 +512,14 @@ silently weaken the test.
   module extensions stays in the lab next to the lab's `agent/agent.ts`, and eve reports two module sources for the
   agent.
 - Every approval is approved.
-- Reworded free text is recognized only in a PUT or DELETE to an object the fake provider names. A PATCH, a file
-  write, and a write that a fixture answers still count a reworded repeat as a second state change. A PUT to a
-  collection path that upserts by a reworded body field (a title, a subject) counts as an overwrite, although the
-  service would hold two records.
+- Reworded free text is recognized only in a PUT, PATCH or DELETE to an object the fake provider names. A file write
+  still counts a reworded repeat as a second state change. A PUT to a collection path that upserts by a reworded body
+  field (a title, a subject) counts as an overwrite, although the service would hold two records.
 - Hosts outside the fake provider's catalog get a generic success answer; a tool that needs a specific response
   needs a fixture.
+- Without `repeat`, a fixture gives a repeated write the same answer as the first one. A service that refuses the
+  repeat (a version conflict, a 404 for an object already deleted) would show the tool a different result, and the
+  tool could rate lower than the lab shows: give such a fixture the service's `repeat` answer.
 - The fake Vercel Blob store does not serve the content of an object: a read from `*.blob.vercel-storage.com` gets
   the generic answers. Multipart uploads (`/api/blob/mpu`) are generic POSTs, each one a state change. A delete takes
   an object the lab never saw as one that exists, so deleting it is a state change, while head and list take it as
