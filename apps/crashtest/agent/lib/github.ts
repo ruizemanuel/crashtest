@@ -33,6 +33,21 @@ export function reportComment(auditId: string, markdown: string): string {
   return `${reportMarker(auditId)}\n${markdown}`;
 }
 
+/**
+ * The bodies of the comments the bot wrote (`user.login` equal to `botLogin`, any case). Markers are looked for only
+ * there, so a person who pastes one cannot stop the report or the PR link from being posted.
+ */
+export function botBodies(comments: unknown[], botLogin: string): string[] {
+  const login = botLogin.toLowerCase();
+  const bodies: string[] = [];
+  for (const comment of comments) {
+    if (typeof comment !== "object" || comment === null) continue;
+    const { user, body } = comment as { user?: { login?: unknown } | null; body?: unknown };
+    if (typeof user?.login === "string" && user.login.toLowerCase() === login && typeof body === "string") bodies.push(body);
+  }
+  return bodies;
+}
+
 export function hasMarker(bodies: string[], marker: string): boolean {
   return bodies.some((body) => body.includes(marker));
 }

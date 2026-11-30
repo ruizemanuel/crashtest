@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../agent/lib/github.ts";
+import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../agent/lib/github.ts";
 
 const START: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null } = { mentioned: true, senderType: "User", owner: "ruizemanuel", allowed: ["ruizemanuel"], permission: "write" };
 
@@ -55,4 +55,13 @@ test("isReportOutput recognizes aggregate_report's output", () => {
   assert.equal(isReportOutput({ error: "x" }), false);
   assert.equal(isReportOutput("## r"), false);
   assert.equal(isReportOutput(null), false);
+});
+
+test("only the bot's own comments count for a marker", () => {
+  const marker = reportMarker("a0123456789ab");
+  const bot = "eve-crashtest[bot]";
+  assert.equal(hasMarker(botBodies([{ user: { login: "ruizemanuel" }, body: marker }], bot), marker), false);
+  assert.equal(hasMarker(botBodies([{ user: { login: bot }, body: `${marker}\n## r` }], bot), marker), true);
+  assert.equal(hasMarker(botBodies([{ user: { login: "EVE-CRASHTEST[bot]" }, body: marker }], bot), marker), true);
+  assert.deepEqual(botBodies([{ user: null, body: marker }, { user: { login: bot }, body: 5 }, null, "x"], bot), []);
 });

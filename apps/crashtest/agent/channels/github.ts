@@ -1,13 +1,16 @@
 // The GitHub channel. A new comment starts a turn only when it mentions the bot, a person with write access wrote it,
 // and the repo owner is allow-listed (`CRASHTEST_ALLOWED_OWNERS`). Comments queue behind a running turn instead of
-// steering it, so a long audit is not cut short. The report is posted as its own comment, once per audit.
+// steering it, so a long audit is not cut short. The report is posted as its own comment, once per audit; the markers
+// that say a write already happened are read from the bot's own comments only.
 import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
 import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
-import { gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../lib/github.ts";
+import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
+/** The App's comments are written by this login. */
+const BOT_LOGIN = `${BOT_NAME}[bot]`;
 
 /** The commenter's permission on the repo, or null when GitHub says they are not a collaborator. */
 async function permissionOf(ctx: GitHubInboundContext, login: string): Promise<string | null> {
@@ -24,18 +27,18 @@ async function permissionOf(ctx: GitHubInboundContext, login: string): Promise<s
   }
 }
 
-/** Every timeline comment body of the thread's issue or pull request (at most 1,000). */
+/** The bodies of the bot's own timeline comments in the thread's issue or pull request (among the first 1,000). */
 async function threadBodies(channel: GitHubEventContext): Promise<string[]> {
   const number = channel.conversation.issueNumber ?? channel.conversation.pullRequestNumber;
   if (number === null) return [];
   const { owner, name } = channel.repository;
   const bodies: string[] = [];
   for (let page = 1; page <= 10; page += 1) {
-    const response = await channel.github.request<{ body?: unknown }[]>({
+    const response = await channel.github.request<unknown[]>({
       method: "GET",
       path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues/${number}/comments?per_page=100&page=${page}`,
     });
-    for (const comment of response.body) if (typeof comment.body === "string") bodies.push(comment.body);
+    bodies.push(...botBodies(response.body, BOT_LOGIN));
     if (response.body.length < 100) break;
   }
   return bodies;
