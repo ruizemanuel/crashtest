@@ -53,6 +53,7 @@ export async function jobState(auditId: string, job: string): Promise<{ state: "
   const { jobStatus } = await import("./lab.ts");
   const { errorLine } = await import("./audit.ts");
   const status = await jobStatus(lab.box, job);
+  if (status.state === "lost") return { state: "failed", error: `the lab stopped while ${job} ran, so it never finished; ask for the audit again` };
   return status.state === "failed" ? { state: "failed", error: errorLine(status.stderrTail ?? "") } : { state: status.state };
 }
 
@@ -216,21 +217,28 @@ export async function collectFix(auditId: string, tools: string[]): Promise<{ ok
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { jobStatus, shellQuote } = await import("./lab.ts");
-  const { fixNotes, fixResultOf } = await import("./fix.ts");
+  const { fixNotes, fixResultOf, patchFilesOf } = await import("./fix.ts");
+  const fixDir = `${lab.spec.appDir}/.crashtest/fix`;
   const results: FixResult[] = [];
   const notes: string[] = [];
   for (const tool of tools) {
-    const json = await lab.box.readText(`${lab.spec.appDir}/.crashtest/fix/${tool}.json`);
+    const json = await lab.box.readText(`${fixDir}/${tool}.json`);
     if (json === null) return { ok: false, error: `the fix of ${tool} wrote no result` };
     results.push(fixResultOf(JSON.parse(json), tool));
     notes.push(...fixNotes((await jobStatus(lab.box, `fix-${tool}`)).stdout ?? ""));
   }
+  // The PR commits only what the engine's applied patches wrote (every fix of this audit so far, since an earlier
+  // fix's helper file may be what a later patch imports), and only where git sees a change.
+  const outcomes: unknown[] = [];
+  const names = await lab.box.run(`ls -1 ${shellQuote(fixDir)}`);
+  for (const name of names.stdout.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(".json"))) {
+    const json = await lab.box.readText(`${fixDir}/${name}`);
+    if (json !== null) outcomes.push(JSON.parse(json));
+  }
   const dir = shellQuote(lab.spec.appDir);
   const listed = await lab.box.run(`git diff --name-only -- ${dir} && git ls-files --others --exclude-standard -- ${dir}`);
   if (listed.exitCode !== 0) return { ok: false, error: `could not list the changed files: ${listed.stderr.trim().slice(0, 300)}` };
-  const files = [...new Set(listed.stdout.split("\n").map((line) => line.trim()))]
-    .filter((path) => path !== "" && !path.split("/").includes(".crashtest") && !path.startsWith(".ct/"))
-    .sort();
+  const files = patchFilesOf(lab.spec.appDir, outcomes, listed.stdout.split("\n").map((line) => line.trim()));
   await lab.box.writeText(".ct/fix.json", `${JSON.stringify({ results, files, notes }, null, 2)}\n`);
   return { ok: true, auditId, results, files };
 }

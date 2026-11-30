@@ -19,6 +19,8 @@ export function auditTarget(
     if (input.repository !== undefined && input.repository.toLowerCase() !== thread.toLowerCase()) {
       throw new LabInputError(`on GitHub Crashtest audits the repository of this thread (${thread}), not ${input.repository}`);
     }
+    // A fix PR targets the default branch, so the audit must be of it: another ref could hold commits from a fork.
+    if (input.ref !== undefined) throw new LabInputError(`on GitHub Crashtest audits the default branch of ${thread}; leave the ref out`);
     repository = thread;
   } else {
     if (input.repository === undefined || input.repository === "") throw new LabInputError("a repository (owner/repo) is required outside GitHub");

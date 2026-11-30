@@ -145,25 +145,50 @@ function jobPath(job: string, ext: string): string {
   return `.ct/jobs/${job}.${ext}`;
 }
 
-/** Starts `command` in the background unless the job was started before; its output and exit code land in files. */
+/** The lab VM's boot id: it changes when a stopped lab resumes, and the processes it ran are gone then. */
+async function bootId(box: LabBox): Promise<string> {
+  return (await box.run("cat /proc/sys/kernel/random/boot_id")).stdout.trim();
+}
+
+/**
+ * Starts `command` in the background unless the job was started before; its output and exit code land in files. The
+ * started marker holds the boot id, so a job that a lab restart killed reads as lost. In the script, `mkdir` lets only
+ * one process run the job, and the lab lock runs the jobs of one lab one at a time, whatever the callers do.
+ */
 export async function startJob(box: LabBox, job: string, command: string): Promise<void> {
   if ((await box.readText(jobPath(job, "started"))) !== null) return;
-  await box.writeText(jobPath(job, "sh"), `( ${command} ) > ${jobPath(job, "out")} 2> ${jobPath(job, "err")}; echo $? > ${jobPath(job, "exit")}\n`);
-  await box.writeText(jobPath(job, "started"), "started\n");
+  const script = [
+    `mkdir ${jobPath(job, "run")} 2>/dev/null || exit 0`,
+    "exec 9> .ct/lab.lock",
+    "flock 9 || true",
+    `( ${command} ) > ${jobPath(job, "out")} 2> ${jobPath(job, "err")}; echo $? > ${jobPath(job, "exit")}`,
+    "",
+  ].join("\n");
+  await box.writeText(jobPath(job, "sh"), script);
+  await box.writeText(jobPath(job, "started"), `${await bootId(box)}\n`);
   await box.runDetached(`bash ${jobPath(job, "sh")}`);
 }
 
 export interface JobStatus {
-  state: "absent" | "running" | "done" | "failed";
+  /** `lost`: started, never finished, and the lab restarted since, so it will never finish. */
+  state: "absent" | "running" | "done" | "failed" | "lost";
   exitCode?: number;
   stdout?: string;
   stderrTail?: string;
 }
 
 export async function jobStatus(box: LabBox, job: string): Promise<JobStatus> {
-  if ((await box.readText(jobPath(job, "started"))) === null) return { state: "absent" };
+  const started = await box.readText(jobPath(job, "started"));
+  if (started === null) return { state: "absent" };
   const exit = await box.readText(jobPath(job, "exit"));
-  if (exit === null || exit.trim() === "") return { state: "running" };
+  if (exit === null || exit.trim() === "") {
+    const boot = started.trim();
+    if (boot !== "") {
+      const now = await bootId(box);
+      if (now !== "" && now !== boot) return { state: "lost" };
+    }
+    return { state: "running" };
+  }
   const exitCode = Number.parseInt(exit.trim(), 10);
   const stdout = (await box.readText(jobPath(job, "out"))) ?? "";
   const stderr = (await box.readText(jobPath(job, "err"))) ?? "";

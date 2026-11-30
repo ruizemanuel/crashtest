@@ -67,12 +67,46 @@ export function fixMatches(claimed: FixResult[], lab: FixResult[]): boolean {
   );
 }
 
-/** A PR may be opened only for the lab's own results, when at least one tool improved and none got worse. */
-export function openFixGuard(claimed: FixResult[], lab: FixResult[]): { ok: true } | { ok: false; error: string } {
-  if (!fixMatches(claimed, lab)) return { ok: false, error: "the fix summary does not match the lab's fix result; run prepare_fix again" };
-  if (!lab.some((result) => result.improved)) return { ok: false, error: "no tool improved in the lab, so there is nothing to open a pull request for" };
-  if (lab.some((result) => result.worse)) return { ok: false, error: "a fix made a cell worse in the lab, so no pull request is opened" };
+/**
+ * A PR may be opened only for the lab's own results and files (the ones the approval named), when at least one tool
+ * improved and none got worse.
+ */
+export function openFixGuard(
+  claimed: { results: FixResult[]; files: string[] },
+  lab: { results: FixResult[]; files: string[] },
+): { ok: true } | { ok: false; error: string } {
+  if (!fixMatches(claimed.results, lab.results)) return { ok: false, error: "the fix summary does not match the lab's fix result; run prepare_fix again" };
+  const named = [...new Set(claimed.files)].sort();
+  const written = [...new Set(lab.files)].sort();
+  if (named.length !== written.length || named.some((file, i) => file !== written[i])) {
+    return { ok: false, error: "the files to commit do not match the files the lab's fix changed; run prepare_fix again" };
+  }
+  if (written.length === 0) return { ok: false, error: "the lab's fix changed no file, so there is nothing to open a pull request for" };
+  if (!lab.results.some((result) => result.improved)) return { ok: false, error: "no tool improved in the lab, so there is nothing to open a pull request for" };
+  if (lab.results.some((result) => result.worse)) return { ok: false, error: "a fix made a cell worse in the lab, so no pull request is opened" };
   return { ok: true };
+}
+
+/**
+ * The repo-relative files a fix PR commits: those the engine's chosen candidates wrote (`chosen.files`, relative to
+ * the app dir), kept only when git sees them changed. Anything else that changed in the clone is left out.
+ */
+export function patchFilesOf(appDir: string, outcomes: unknown[], changed: string[]): string[] {
+  const written = new Set<string>();
+  for (const outcome of outcomes) {
+    const files = (outcome as { chosen?: { files?: unknown } } | null)?.chosen?.files;
+    if (!Array.isArray(files)) continue;
+    for (const file of files) {
+      const path = (file as { path?: unknown } | null)?.path;
+      if (typeof path === "string" && path !== "") written.add(appDir === "." ? path : `${appDir}/${path}`);
+    }
+  }
+  return [...new Set(changed)].filter((path) => written.has(path)).sort();
+}
+
+/** Whether GitHub's compare of `<default>...<base>` puts the base on the default branch (its tip or an ancestor). */
+export function baseIsOnDefault(status: string | undefined): boolean {
+  return status === "identical" || status === "behind";
 }
 
 /** The engine's notes for a patch: the trade-off, the store and what production requires. */

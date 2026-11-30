@@ -20,11 +20,12 @@ function stars(value: number | null): string {
 
 export default defineTool({
   description:
-    "Open the pull request with the fix that prepare_fix verified in the lab. Pass the auditId and the results array " +
-    "exactly as prepare_fix returned them. A person approves it in the thread before anything is created.",
+    "Open the pull request with the fix that prepare_fix checked in the lab. Pass the auditId, the results array and " +
+    "the files array exactly as prepare_fix returned them. A person approves it in the thread before anything is created.",
   inputSchema: z.object({
     auditId: z.string(),
     results: z.array(RESULT).min(1).max(3),
+    files: z.array(z.string()).min(1).max(20),
   }),
   approval: {
     request: always(),
@@ -34,10 +35,13 @@ export default defineTool({
         "",
         ...(input?.results ?? []).map((r) => `\`${r.tool}\`: ${stars(r.before)} → ${stars(r.after)} with ${r.strategy ?? "no patch"}`),
         "",
+        "Files:",
+        ...(input?.files ?? []).map((file) => `- \`${file}\``),
+        "",
         "The fix was checked in the lab only.",
       ].join("\n"),
   },
-  async execute({ auditId, results }, ctx) {
+  async execute({ auditId, results, files: named }, ctx) {
     const { openLab, savedPlan } = await import("../lib/lab-access.ts");
     const { openFixGuard, prBody, prBranch, prTitle } = await import("../lib/fix.ts");
     const lab = await openLab(auditId);
@@ -46,7 +50,7 @@ export default defineTool({
     const plan = await savedPlan(lab.box);
     if (text === null || plan === null) return { error: `audit ${auditId} has no prepared fix: run prepare_fix first` };
     const fix = JSON.parse(text) as { results: FixResult[]; files: string[]; notes: string[] };
-    const guard = openFixGuard(results, fix.results);
+    const guard = openFixGuard({ results, files: named }, { results: fix.results, files: fix.files });
     if (!guard.ok) return { error: guard.error };
 
     const files: { path: string; content: string }[] = [];

@@ -4,7 +4,7 @@
 import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
-import { isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
+import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
 import { gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
@@ -69,6 +69,16 @@ async function openFixPr(channel: GitHubEventContext, fix: FixPr): Promise<void>
   const pulls = await request<{ html_url: string }[]>("GET", `/pulls?head=${encodeURIComponent(`${owner}:${fix.branch}`)}&state=all`);
   const marker = `<!-- crashtest:pr:${fix.auditId} -->`;
   const steps = prSteps({ ref: ref !== null, pr: pulls[0]?.html_url ?? null, commented: hasMarker(await threadBodies(channel), marker) });
+
+  // The PR targets the default branch, so its base must be on that branch: otherwise the new branch would carry
+  // commits the default branch never had (another branch's, or a fork's).
+  if (steps.includes("create-ref") || steps.includes("create-pr")) {
+    const compare = await request<{ status?: string }>("GET", `/compare/${encodeURIComponent(defaultBranch)}...${fix.base}`);
+    if (!baseIsOnDefault(compare.status)) {
+      await channel.thread.post(`The fix pull request was not opened: the audited commit ${fix.base.slice(0, 7)} is not on ${defaultBranch}.`);
+      return;
+    }
+  }
 
   if (steps.includes("create-ref")) {
     const base = await request<{ tree: { sha: string } }>("GET", `/git/commits/${fix.base}`);

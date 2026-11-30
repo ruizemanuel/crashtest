@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { baseIsOnDefault, fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
@@ -26,6 +26,8 @@ function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | 
   };
 }
 
+const FILES = ["examples/acme-support/agent/lib/crashtest-idempotency.ts", "examples/acme-support/agent/tools/refund_payment.ts"];
+
 const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0" };
 
 test("read_source refuses paths outside the app dir", () => {
@@ -49,11 +51,12 @@ test("fixResultOf reads before, after, strategy, improved and worse", () => {
 
 test("open_fix_pr refuses when no tool improved", () => {
   const none: FixResult = { ...IMPROVED, after: null, strategy: null, improved: false, runs: 0, eve: null };
-  assert.deepEqual(openFixGuard([IMPROVED], [IMPROVED]), { ok: true });
-  assert.equal(openFixGuard([none], [none]).ok, false);
-  assert.equal(openFixGuard([], []).ok, false);
+  const fix = (results: FixResult[]) => ({ results, files: FILES });
+  assert.deepEqual(openFixGuard(fix([IMPROVED]), fix([IMPROVED])), { ok: true });
+  assert.equal(openFixGuard(fix([none]), fix([none])).ok, false);
+  assert.equal(openFixGuard(fix([]), fix([])).ok, false);
   const worse: FixResult = { ...IMPROVED, worse: true };
-  assert.equal(openFixGuard([IMPROVED, worse], [IMPROVED, worse]).ok, false, "any worse result refuses");
+  assert.equal(openFixGuard(fix([IMPROVED, worse]), fix([IMPROVED, worse])).ok, false, "any worse result refuses");
 });
 
 test("open_fix_pr refuses a summary that differs from the lab result", () => {
@@ -63,8 +66,41 @@ test("open_fix_pr refuses a summary that differs from the lab result", () => {
   assert.equal(fixMatches([{ ...IMPROVED, strategy: "ledger-guard" }], [IMPROVED]), false, "a changed strategy");
   assert.equal(fixMatches([IMPROVED, { ...IMPROVED, tool: "send_email" }], [{ ...IMPROVED, tool: "send_email" }, IMPROVED]), false, "another order");
   assert.equal(fixMatches([IMPROVED], []), false);
-  const guard = openFixGuard([{ ...IMPROVED, after: 4 }], [IMPROVED]);
+  const guard = openFixGuard({ results: [{ ...IMPROVED, after: 4 }], files: FILES }, { results: [IMPROVED], files: FILES });
   assert.equal(guard.ok, false);
+});
+
+test("the fix PR holds only the engine's patch files, and the approval must name them", () => {
+  // Every file the engine's chosen candidates wrote (app-relative), kept only when git sees it changed.
+  const helper = { path: "agent/lib/crashtest-idempotency.ts", before: null, after: "x" };
+  const tool = { path: "agent/tools/refund_payment.ts", before: "a", after: "b" };
+  const outcomes = [
+    { tool: "refund_payment", chosen: { strategy: "upstream-key", files: [tool, helper] } },
+    { tool: "send_email", chosen: null },
+    { not: "an outcome" },
+  ];
+  const changed = [
+    "examples/acme-support/agent/tools/refund_payment.ts",
+    "examples/acme-support/agent/lib/crashtest-idempotency.ts",
+    "examples/acme-support/install-artifact.txt",
+    "examples/acme-support/agent/tools/other.ts",
+  ];
+  assert.deepEqual(patchFilesOf("examples/acme-support", outcomes, changed), FILES);
+  assert.deepEqual(patchFilesOf(".", [{ tool: "t", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/t.ts" }] } }], ["agent/tools/t.ts", "x.ts"]), ["agent/tools/t.ts"]);
+
+  assert.deepEqual(openFixGuard({ results: [IMPROVED], files: [...FILES].reverse() }, { results: [IMPROVED], files: FILES }), { ok: true }, "order does not matter");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: FILES.slice(1) }, { results: [IMPROVED], files: FILES }).ok, false, "a missing file");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: [...FILES, "x.ts"] }, { results: [IMPROVED], files: FILES }).ok, false, "an extra file");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: [] }, { results: [IMPROVED], files: [] }).ok, false, "no file to open a PR with");
+});
+
+test("the fix PR is opened only on a base that is on the default branch", () => {
+  // GitHub's compare of default...base: the base must be the default branch's tip or one of its ancestors.
+  assert.equal(baseIsOnDefault("identical"), true);
+  assert.equal(baseIsOnDefault("behind"), true);
+  assert.equal(baseIsOnDefault("ahead"), false);
+  assert.equal(baseIsOnDefault("diverged"), false);
+  assert.equal(baseIsOnDefault(undefined), false);
 });
 
 test("fixNotes keeps the engine's trade-off, store and production lines", () => {

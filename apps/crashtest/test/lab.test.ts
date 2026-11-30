@@ -26,13 +26,15 @@ import {
 class MemoryBox implements LabBox {
   readonly files = new Map<string, string>();
   readonly calls: string[] = [];
+  /** What `cat /proc/sys/kernel/random/boot_id` prints; it changes when the lab restarts. */
+  boot = "";
   readonly name: string;
   constructor(name: string) {
     this.name = name;
   }
   async run(command: string) {
     this.calls.push(`run ${command}`);
-    return { exitCode: 0, stdout: "", stderr: "" };
+    return { exitCode: 0, stdout: command.includes("boot_id") ? `${this.boot}\n` : "", stderr: "" };
   }
   async runDetached(command: string) {
     this.calls.push(`detached ${command}`);
@@ -121,7 +123,7 @@ test("startJob does not restart a job that has a started marker", async () => {
   await startJob(box, "plan", "echo hi");
 
   assert.deepEqual(box.calls.filter((call) => call.startsWith("detached ")), ["detached bash .ct/jobs/plan.sh"]);
-  assert.equal(box.files.get(".ct/jobs/plan.sh"), "( echo hi ) > .ct/jobs/plan.out 2> .ct/jobs/plan.err; echo $? > .ct/jobs/plan.exit\n");
+  assert.match(box.files.get(".ct/jobs/plan.sh")!, /^\( echo hi \) > \.ct\/jobs\/plan\.out 2> \.ct\/jobs\/plan\.err; echo \$\? > \.ct\/jobs\/plan\.exit$/m);
   assert.ok(box.files.has(".ct/jobs/plan.started"));
   assert.ok(box.calls.indexOf("write .ct/jobs/plan.started") < box.calls.indexOf("detached bash .ct/jobs/plan.sh"), "the marker is written before the job starts");
 });
@@ -238,4 +240,29 @@ test("setupScript installs by the root lockfile and pins the engine ref", () => 
   assert.match(script, /pnpm install --frozen-lockfile --prod --filter eve-crashtest/);
   assert.ok(script.indexOf("rev-parse HEAD") < script.indexOf("pnpm-lock.yaml"), "the commit is recorded before the install");
   assert.ok(script.indexOf("exit 3") < script.indexOf("git fetch"), "the engine is cloned after the repo's install");
+});
+
+test("the job script runs once and holds the lab lock", async () => {
+  const box = new MemoryBox("ct-x");
+  await startJob(box, "lane-a", "true");
+  const script = box.files.get(".ct/jobs/lane-a.sh")!.split("\n");
+  // A second process for the same job exits before touching its files; jobs of one lab run one at a time.
+  assert.equal(script[0], "mkdir .ct/jobs/lane-a.run 2>/dev/null || exit 0");
+  assert.equal(script[1], "exec 9> .ct/lab.lock");
+  assert.equal(script[2], "flock 9 || true");
+  assert.equal(script[3], "( true ) > .ct/jobs/lane-a.out 2> .ct/jobs/lane-a.err; echo $? > .ct/jobs/lane-a.exit");
+});
+
+test("a job whose lab restarted before it finished is lost", async () => {
+  const box = new MemoryBox("ct-x");
+  box.boot = "boot-1";
+  await startJob(box, "lane-a", "true");
+  assert.equal(box.files.get(".ct/jobs/lane-a.started"), "boot-1\n");
+  assert.deepEqual(await jobStatus(box, "lane-a"), { state: "running" });
+
+  box.boot = "boot-2"; // the lab was stopped and resumed: its processes are gone
+  assert.deepEqual(await jobStatus(box, "lane-a"), { state: "lost" });
+
+  box.finish("lane-a", 0, "ok");
+  assert.equal((await jobStatus(box, "lane-a")).state, "done", "a finished job is done whatever the boot");
 });

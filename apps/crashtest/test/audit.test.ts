@@ -8,10 +8,18 @@ const GITHUB = { attributes: { repository: "ruizemanuel/crashtest", user_login: 
 
 test("auditTarget takes the repository from GitHub auth and refuses a different input", () => {
   assert.deepEqual(auditTarget({ appDir: "examples/acme-support" }, GITHUB), { repository: "ruizemanuel/crashtest", ref: null, appDir: "examples/acme-support" });
-  assert.deepEqual(auditTarget({ repository: "RuizEmanuel/Crashtest", ref: "main" }, GITHUB), { repository: "ruizemanuel/crashtest", ref: "main", appDir: "." });
+  assert.deepEqual(auditTarget({ repository: "RuizEmanuel/Crashtest" }, GITHUB), { repository: "ruizemanuel/crashtest", ref: null, appDir: "." });
   assert.throws(() => auditTarget({ repository: "someone/else" }, GITHUB), LabInputError);
   assert.throws(() => auditTarget({ appDir: "../x" }, GITHUB), LabInputError);
-  assert.throws(() => auditTarget({ ref: "$(id)" }, GITHUB), LabInputError);
+});
+
+test("auditTarget refuses a ref on GitHub, where the fix PR targets the default branch", () => {
+  // A ref such as refs/pull/12/head can name a fork's commits, which an approved fix would push into the repository.
+  for (const ref of ["main", "refs/pull/12/head", "c89a4ee1ba660b092f8ae02bfd3577622cfe663e"]) {
+    assert.throws(() => auditTarget({ ref }, GITHUB), (err: unknown) => err instanceof LabInputError && /default branch/.test(err.message), ref);
+  }
+  assert.deepEqual(auditTarget({ repository: "o/r", ref: "main" }, undefined), { repository: "o/r", ref: "main", appDir: "." });
+  assert.throws(() => auditTarget({ repository: "o/r", ref: "$(id)" }, undefined), LabInputError);
 });
 
 test("auditTarget requires a repository off GitHub and defaults appDir to .", () => {

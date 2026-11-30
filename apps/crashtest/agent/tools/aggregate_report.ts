@@ -12,20 +12,24 @@ export default defineWorkflowTool({
   }),
   async execute({ auditId }) {
     "use workflow";
+    const fail = async (error: string) => {
+      await stopLab(auditId);
+      return { error };
+    };
     const started = await startReportJob(auditId);
-    if (!started.ok) return { error: started.error };
+    if (!started.ok) return fail(started.error);
     let report = await jobState(auditId, "report");
     for (let i = 0; i < 20 && "state" in report && report.state === "running"; i += 1) {
       await sleep("15s");
       report = await jobState(auditId, "report");
     }
-    if (!("state" in report)) return { error: report.error };
-    if (report.state === "failed") return { error: `crashtest report failed: ${report.error}` };
-    if (report.state !== "done") return { error: "crashtest report did not finish in 5 minutes" };
+    if (!("state" in report)) return fail(report.error);
+    if (report.state === "failed") return fail(`crashtest report failed: ${report.error}`);
+    if (report.state !== "done") return fail("crashtest report did not finish in 5 minutes");
 
     const result = await readReport(auditId);
-    if (!result.ok) return { error: result.error };
     await stopLab(auditId);
+    if (!result.ok) return { error: result.error };
     const { ok: _ok, ...output } = result;
     return output;
   },

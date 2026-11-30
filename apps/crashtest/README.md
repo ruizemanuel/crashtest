@@ -15,7 +15,7 @@ Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new i
 
 | Comment | What happens |
 | --- | --- |
-| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) in this repository: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a three-line summary. |
+| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a three-line summary. |
 | `@eve-crashtest fix [tools…]` | After an audit: prepares a fix for the tools rated below 4 stars (at most 3) and asks to open a pull request. |
 | `@eve-crashtest approve` / `deny` | Answers the pull-request request. Only the person who asked for the fix can answer it. |
 
@@ -49,13 +49,16 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
 3. It is sealed with a `deny-all` network policy before every `crashtest` command, including after it was stopped
    and resumed.
 4. Lanes run one after the other. The workflow tools start each job in the background and poll its exit file with
-   durable sleeps, so no function waits on a lane.
-5. After the report the lab is stopped, keeping its files for a fix; a fix runs `crashtest fix --apply` in the same
-   lab and re-runs the lanes on the patched copy.
+   durable sleeps, so no function waits on a lane. Inside the lab a job starts at most once and holds a lock, so two
+   jobs never run at the same time; a job that a lab restart killed is reported as failed instead of waited on.
+5. After the report, and after any failure, the lab is stopped, keeping its files for a fix; a fix runs
+   `crashtest fix --apply` in the same lab and re-runs the lanes on the patched copy.
 
 The fix's identity fields (the input fields that identify one business operation) are chosen by the `fixer`
-subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request is
-created by the GitHub channel through the REST API, with the App's installation token, once per audit: the branch is
+subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request
+commits only the files the engine's patches wrote, and the approval request lists them. It is created by the GitHub
+channel through the REST API, with the App's installation token, only when the audited commit is on the default
+branch, and once per audit: the branch is
 `crashtest/fix-<auditId>`, and the report comment, the pull request and its link comment carry markers that are
 looked for before anything is written again.
 

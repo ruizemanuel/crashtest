@@ -1,7 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { jobState, laneResult, startLaneJob } from "../lib/lab-steps.ts";
+import { jobState, laneResult, startLaneJob, stopLab } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
   description:
@@ -13,20 +13,25 @@ export default defineWorkflowTool({
   }),
   async execute({ auditId, tool }) {
     "use workflow";
+    // A failed or timed-out lane stops the lab, which also ends a lane that is still running.
+    const fail = async (error: string) => {
+      await stopLab(auditId);
+      return { error };
+    };
     const started = await startLaneJob(auditId, tool);
-    if (!started.ok) return { error: started.error };
+    if (!started.ok) return fail(started.error);
     const job = `lane-${tool}`;
     let lane = await jobState(auditId, job);
     for (let i = 0; i < 60 && "state" in lane && lane.state === "running"; i += 1) {
       await sleep("20s");
       lane = await jobState(auditId, job);
     }
-    if (!("state" in lane)) return { error: lane.error };
-    if (lane.state === "failed") return { error: `the lane of ${tool} failed: ${lane.error}` };
-    if (lane.state !== "done") return { error: `the lane of ${tool} did not finish in 20 minutes` };
+    if (!("state" in lane)) return fail(lane.error);
+    if (lane.state === "failed") return fail(`the lane of ${tool} failed: ${lane.error}`);
+    if (lane.state !== "done") return fail(`the lane of ${tool} did not finish in 20 minutes`);
 
     const result = await laneResult(auditId, tool);
-    if (!result.ok) return { error: result.error };
+    if (!result.ok) return fail(result.error);
     const { ok: _ok, ...output } = result;
     return output;
   },

@@ -53,7 +53,7 @@ A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a
 2. Call `prepare_fix` once with the `auditId` and those tools. It takes several minutes.
 3. On `error`, reply with it in one or two sentences and stop.
 4. When at least one result has `improved: true` and none has `worse: true`, call `open_fix_pr` right away with the
-   `auditId` and the `results` array exactly as `prepare_fix` returned it. eve posts the approval request in the
+   `auditId`, the `results` array and the `files` array exactly as `prepare_fix` returned them. eve posts the approval request in the
    thread and the call waits for the person's answer; nothing is created before that, and you write nothing about
    approving.
 5. Otherwise reply that the lab found no fix that improves the tools, one line per tool, and do not call
