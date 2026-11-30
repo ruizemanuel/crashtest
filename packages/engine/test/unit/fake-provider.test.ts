@@ -969,3 +969,19 @@ test("segments without a long hex part or a UUID stay literal", () => {
     assert.equal(normalizeEndpoint("POST", `https://api.acme.test/v1/${segment}`), `POST api.acme.test/v1/${segment}`);
   }
 });
+
+test("a fixture on a catalog host keeps objects named in the query apart", () => {
+  const p = createFakeProvider(null, [{ url: "https://vercel.com/api/blob/*", body: { ok: true } }]);
+  const put = (pathname: string) => p.handle(req("PUT", `https://vercel.com/api/blob/?pathname=${pathname}`, "pdf-bytes"));
+  const first = put("receipt-1.pdf");
+  const second = put("receipt-2.pdf");
+  for (const r of [first, second]) expectEffect(r, { status: 200, stateChange: true, endpoint: "PUT vercel.com/api/blob/" });
+  assert.notEqual(first.effect.object, second.effect.object);
+});
+
+test("a conditional PUT keeps its 412 even when the fixture has a repeat answer", () => {
+  const p = createFakeProvider(null, [{ method: "PUT", url: "https://api.cms.test/entries/*", repeat: { status: 409 } }]);
+  const put = () => p.handle(req("PUT", "https://api.cms.test/entries/a", { f: 1 }, { "if-none-match": "*" }));
+  expectEffect(put(), { status: 200, stateChange: true, endpoint: "PUT api.cms.test/entries/a" });
+  expectEffect(put(), { status: 412, stateChange: false, endpoint: "PUT api.cms.test/entries/a" });
+});

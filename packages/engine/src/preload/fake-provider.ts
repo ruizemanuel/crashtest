@@ -1,7 +1,7 @@
 // Stateful fake of every HTTP service an agent under test talks to. It answers requests deterministically and
 // models just enough provider state to tell a real duplicate effect (two refunds) from a benign repeat
 // (re-adding a label that exists). Pure and JSON-serializable: the preload keeps the state across a crash.
-import { append, handleCatalog, honorsIdempotencyKey, idempotencyConflict, nextId, own, type CatalogRequest, type Outcome } from "./catalog.ts";
+import { append, handleCatalog, honorsIdempotencyKey, hostInCatalog, idempotencyConflict, nextId, own, type CatalogRequest, type Outcome } from "./catalog.ts";
 import { resolveTemplate, type TemplateRequest } from "./fixture-template.ts";
 import { answerKnownRead, isKnownRead } from "./known-reads.ts";
 import { bodyHash, normalizeEndpoint, parseBody, redactBody, redactPath, redactUrl, sha256 } from "./normalize.ts";
@@ -112,6 +112,13 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
 }
 
+/** The query of `url` as the ledger records it (secrets redacted), with its `?`, or "" when it has none. */
+function redactedQuery(url: string): string {
+  const redacted = redactUrl(url).split("#", 1)[0] ?? "";
+  const at = redacted.indexOf("?");
+  return at < 0 ? "" : redacted.slice(at);
+}
+
 function parseUrl(url: string): URL | null {
   try {
     return new URL(url);
@@ -150,8 +157,9 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
    * A request a fixture answers. The fixture sets the answer; the effect of a write is counted as at a host outside
    * the catalog (`generic`), so a fixture never makes a repeat a duplicate that would not be one without it. `repeat`
    * answers a PUT, PATCH or DELETE whose object already holds a write in this run, and a status of 400 or more there
-   * refuses the write. `answered` names the fixture answer a keyed replay resolves again; it is absent when the answer
-   * is not the fixture's (the conditional PUT that the generic model refuses).
+   * refuses the write. A conditional PUT (`If-None-Match: *`) to an object already written keeps the protocol's 412,
+   * whatever `repeat` says, as without a fixture. `answered` names the fixture answer a keyed replay resolves again; it
+   * is absent when the answer is not the fixture's (that 412).
    */
   function fixtureOutcome(
     req: CatalogRequest,
@@ -162,7 +170,8 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
   ): { outcome: Outcome; answered?: { index: number; repeat: boolean } } {
     if (!mutating) return { outcome: { ...fixtureAnswer(fixture, false, template), stateChange: false }, answered: { index, repeat: false } };
     const slot = `${req.method} ${req.key}`;
-    const repeat = fixture.repeat !== undefined && REPEATABLE.has(req.method) && own(store.putHashes, slot) !== undefined;
+    const conditional = req.method === "PUT" && req.headers["if-none-match"]?.trim() === "*";
+    const repeat = !conditional && fixture.repeat !== undefined && REPEATABLE.has(req.method) && own(store.putHashes, slot) !== undefined;
     const answer = fixtureAnswer(fixture, repeat, template);
     if (repeat && answer.status >= 400) return { outcome: { ...answer, stateChange: false, object: slot }, answered: { index, repeat } };
     const counted = generic(req);
@@ -231,7 +240,10 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
     const answer = (): FakeResult => {
       let outcome: Outcome;
       if (matched) {
-        const result = fixtureOutcome(request, matched.fixture, matched.index, mutating, template);
+        // A catalog service can name its object in the query (Vercel Blob's `?pathname=`): there the generic count keys
+        // the write by path and redacted query, so two objects never collapse into one.
+        const counted = hostInCatalog(url.hostname) ? { ...request, key: `${request.key}${redactedQuery(req.url)}` } : request;
+        const result = fixtureOutcome(counted, matched.fixture, matched.index, mutating, template);
         outcome = result.outcome;
         if (result.answered !== undefined) answered.by = result.answered;
       } else {
