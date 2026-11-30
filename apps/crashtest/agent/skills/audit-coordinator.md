@@ -26,7 +26,8 @@ lab, installs the repository's dependencies, seals the lab from the network and 
 ## 3. Lanes
 
 Call `run_lane` with the `auditId` and one tool, for each tool in `tools`, in that order, one call at a time. Each
-lane takes one to five minutes. A lane that returns `error` is reported in the reply; continue with the next tool.
+lane takes one to five minutes. A lane that returns `error` does not stop the audit: keep its error for the reply and
+continue with the next tool.
 
 ## 4. Report
 
@@ -35,15 +36,16 @@ Call `aggregate_report` once with the `auditId`. It returns `markdown`, `agent` 
 
 ## 5. Reply
 
-- Count the runs: the sum of `runs` over the lanes.
+- Count the runs: the sum of `runs` over the lanes that returned.
 - On GitHub (the session has a GitHub context), the report Markdown is posted for you as a separate comment. Reply
-  in at most three lines:
+  in at most three lines, plus one per failed lane:
   1. the agent rating with `coverage` copied as returned: `Agent rating: <stars>/5 (<coverage>).`, such as
      `Agent rating: 1/5 (5 of 6 planned tools evaluated).`, or `Agent rating: not evaluated (<coverage>).` when
      `agent.stars` is null.
   2. `In lab: <runs> runs, eve <eve>, commit <commit>.`
   3. when `belowFour` is not empty: an offer to prepare a fix for those tools, answered with a mention of the bot
      and the word `fix`.
+  4. only for a lane that returned `error`, one line each: `` `<tool>`: the lane failed (<error>). ``
 - Outside GitHub, first give the `markdown` exactly as returned, then the same lines.
 
 ## 6. Fix, when the person asks for it

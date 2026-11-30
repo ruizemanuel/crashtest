@@ -34,7 +34,7 @@ A comment starts a turn only when all of these hold:
 - the repository owner is listed in `CRASHTEST_ALLOWED_OWNERS` (an empty list allows nobody);
 - that person has `write`, `maintain` or `admin` permission on the repository.
 
-Any other comment is acknowledged and ignored.
+Any other comment is ignored.
 
 ## The lab
 

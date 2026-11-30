@@ -25,7 +25,7 @@ export async function beginAudit(o: {
   input: { repository?: string; ref?: string; appDir?: string };
 }): Promise<{ ok: true; auditId: string } | Failure> {
   "use step";
-  const { auditTarget } = await import("./audit.ts");
+  const { auditTarget, labSetupError } = await import("./audit.ts");
   const { engineRef } = await import("./config.ts");
   const { auditIdOf, ensureLab } = await import("./lab.ts");
   const { vercelLabClient } = await import("./vercel-lab.ts");
@@ -40,7 +40,7 @@ export async function beginAudit(o: {
   try {
     await ensureLab(vercelLabClient(), spec);
   } catch (err) {
-    return { ok: false, error: `could not set up a lab with a clone of ${spec.repository}: ${(err as Error).message}. Crashtest audits public repositories only.` };
+    return { ok: false, error: labSetupError(spec.repository, err) };
   }
   return { ok: true, auditId: spec.auditId };
 }

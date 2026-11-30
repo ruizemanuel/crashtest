@@ -74,6 +74,25 @@ export function reportSummary(
 }
 
 /**
+ * Whether a lab setup error means the repository could not be cloned: the lab's own LabCloneError, or Vercel
+ * Sandbox's answer to a git source it cannot clone (a 400 whose error message is "git clone failed"), which is what a
+ * private or missing repository gets, since the lab clones without credentials.
+ */
+function isCloneFailure(err: unknown): boolean {
+  if ((err as { name?: unknown } | null)?.name === "LabCloneError") return true;
+  const e = err as { response?: { status?: unknown }; json?: { error?: { message?: unknown } } } | null;
+  const message = e?.json?.error?.message;
+  return e?.response?.status === 400 && typeof message === "string" && message.includes("git clone failed");
+}
+
+/** Why a lab could not be set up: a clone failure says the repository must be public; anything else says what failed. */
+export function labSetupError(repository: string, err: unknown): string {
+  if (isCloneFailure(err)) return `could not clone ${repository} into a lab: Crashtest audits public repositories only, and it clones without credentials.`;
+  const message = (err instanceof Error ? err.message : String(err)).trim().slice(0, 300).replace(/\.+$/, "");
+  return `could not set up a lab for ${repository}: ${message}.`;
+}
+
+/**
  * The line of a job's stderr that says what went wrong: the engine's `crashtest: <message>` line when there is one
  * (its progress lines come first), else the last non-empty line. At most 300 chars.
  */

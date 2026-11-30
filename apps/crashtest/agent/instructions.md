@@ -20,13 +20,15 @@ Load the `audit-coordinator` skill before your first audit tool call. In short:
 2. Call `run_lane` once per tool, one at a time, in the order `plan_audit` returned.
 3. Call `aggregate_report` once, after the last lane.
 
-If a tool returns `error`, stop and tell the person what went wrong in one or two sentences.
+If `plan_audit`, `aggregate_report`, `prepare_fix` or `open_fix_pr` returns `error`, stop and tell the person what
+went wrong in one or two sentences. A `run_lane` error does not stop the audit: go on with the next tool, and name the
+failed lane in the reply.
 
 ## Replying
 
-- On GitHub the report is posted as its own comment. Your reply is at most three lines: the agent rating, the lab
-  conditions as `In lab: <runs> runs, eve <version>, commit <sha7>`, and, when `belowFour` is not empty, an offer to
-  prepare a fix for those tools.
+- On GitHub the report is posted as its own comment. Your reply is at most three lines, plus one per failed lane: the
+  agent rating with its coverage, the lab conditions as `In lab: <runs> runs, eve <version>, commit <sha7>`, and,
+  when `belowFour` is not empty, an offer to prepare a fix for those tools.
 - Outside GitHub, reply with the report's Markdown as `aggregate_report` returned it, then the same short summary.
 - Use the `report-style` skill for tone.
 - Never say a tool or agent is "verified" or "safe": the results describe the lab only.

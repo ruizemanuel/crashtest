@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { auditTarget, errorLine, laneSummary, reportSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
+import { auditTarget, errorLine, labSetupError, laneSummary, reportSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
 import { allowedOwners, engineRef } from "../agent/lib/config.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
@@ -78,4 +78,22 @@ test("the coverage counts the planned tools, not only the lanes that reported", 
   assert.deepEqual(reportSummary(mixed, { planned: ["a", "b", "c"] }).belowFour, ["a"]);
   assert.equal(reportSummary({ agent: { stars: null, evaluated: 0, total: 1 }, tools: [{ tool: "a", stars: null }] }, { planned: ["a", "b", "c"] }).coverage, "0 of 3 planned tools evaluated");
   assert.throws(() => reportSummary({ tools: [] }, null), /agent rating/);
+});
+
+test("labSetupError tells a clone failure from a Sandbox error", () => {
+  const publicOnly = "could not clone o/r into a lab: Crashtest audits public repositories only, and it clones without credentials.";
+  const ours = Object.assign(new Error("the lab ct-x has no git clone at $HOME/r"), { name: "LabCloneError" });
+  assert.equal(labSetupError("o/r", ours), publicOnly);
+  // What Vercel Sandbox answers for a git source it cannot clone (observed for a repository that does not exist).
+  const sandbox = Object.assign(new Error("Status code 400 is not ok: git clone failed"), {
+    response: { status: 400 },
+    json: { error: { code: "bad_request", message: "git clone failed", exitCode: 128 } },
+  });
+  assert.equal(labSetupError("o/r", sandbox), publicOnly);
+  const api = Object.assign(new Error("Unauthorized"), { name: "APIError", response: { status: 401 } });
+  assert.equal(labSetupError("o/r", api), "could not set up a lab for o/r: Unauthorized.");
+  const long = labSetupError("o/r", new Error("x".repeat(400)));
+  assert.doesNotMatch(long, /public repositories/);
+  assert.ok(long.length < 360, `${long.length} chars`);
+  assert.equal(labSetupError("o/r", "boom"), "could not set up a lab for o/r: boom.");
 });
