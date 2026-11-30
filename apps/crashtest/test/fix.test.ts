@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approverOf, baseIsOnDefault, fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { approverOf, baseIsOnDefault, fixMatches, fixNotes, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
@@ -180,4 +180,13 @@ test("the approver is the responder's login, else the caller's, since eve lets o
   assert.equal(approverOf(undefined, { attributes: { user_login: ["a"] }, subject: "s" }), "s");
   assert.equal(approverOf(undefined, { attributes: { user_login: "" } }), "the requester");
   assert.equal(approverOf(undefined, null), "the requester");
+});
+
+test("open_fix_pr accepts only whole star counts from 1 to 5", () => {
+  const ok = { tool: "t", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0" };
+  assert.equal(fixResultSchema.safeParse(ok).success, true);
+  assert.equal(fixResultSchema.safeParse({ ...ok, after: null }).success, true);
+  for (const bad of [{ after: 6 }, { before: 0 }, { after: 2.5 }, { before: -1 }, { runs: -1 }, { runs: 1.5 }]) {
+    assert.equal(fixResultSchema.safeParse({ ...ok, ...bad }).success, false, JSON.stringify(bad));
+  }
 });

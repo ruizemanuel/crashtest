@@ -52,8 +52,9 @@ const APP_DIR = /^(\.|[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*)$/;
 const REF = /^[A-Za-z0-9._/-]{1,100}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-function checked(kind: string, value: string, rule: RegExp, extra = true): string {
-  if (!rule.test(value) || !extra) throw new LabInputError(`${kind} ${JSON.stringify(value)} must match ${rule.source}${kind === "appDir" ? " with no .. segment" : ""}`);
+/** `value` when it matches `rule` and `extra` holds; else a LabInputError that names the rule and the `extra` rule. */
+function checked(kind: string, value: string, rule: RegExp, extra = true, extraRule = ""): string {
+  if (!rule.test(value) || !extra) throw new LabInputError(`${kind} ${JSON.stringify(value)} must match ${rule.source}${extraRule}`);
   return value;
 }
 
@@ -62,11 +63,12 @@ export function validateTool(name: string): string {
 }
 
 export function validateAppDir(dir: string): string {
-  return checked("appDir", dir, APP_DIR, !dir.split("/").includes(".."));
+  return checked("appDir", dir, APP_DIR, !dir.split("/").includes(".."), " with no .. segment");
 }
 
+/** A ref that git could read as an option (leading `-`) or as a range (`..`) is refused. */
 export function validateRef(ref: string): string {
-  return checked("ref", ref, REF);
+  return checked("ref", ref, REF, !ref.startsWith("-") && !ref.includes(".."), " with no leading - and no ..");
 }
 
 export function validateRepository(repository: string): string {

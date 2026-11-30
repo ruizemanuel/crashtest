@@ -206,10 +206,10 @@ test("unsafe names and paths are rejected and quoting is exact", () => {
   }
   for (const good of [".", "examples/acme-support", "apps/my.agent"]) assert.equal(validateAppDir(good), good);
 
-  for (const bad of ["a;b", "$(x)", "a b", "", "x".repeat(101)]) {
+  for (const bad of ["a;b", "$(x)", "a b", "", "x".repeat(101), "-x", "--upload-pack=x", "a..b", ".."]) {
     assert.throws(() => validateRef(bad), LabInputError, `ref ${JSON.stringify(bad)}`);
   }
-  assert.equal(validateRef("feature/x-1.2"), "feature/x-1.2");
+  for (const good of ["feature/x-1.2", "main", "v1.2.3"]) assert.equal(validateRef(good), good);
 
   for (const bad of ["owner", "o/r/x", "o r/x", "o/$(id)", "../r"]) {
     assert.throws(() => validateRepository(bad), LabInputError, `repository ${JSON.stringify(bad)}`);

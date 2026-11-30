@@ -1,18 +1,7 @@
 import { defineTool } from "eve/tools";
 import { always } from "eve/tools/approval";
 import { z } from "zod";
-import type { FixResult } from "../lib/fix.ts";
-
-const RESULT = z.object({
-  tool: z.string(),
-  before: z.number().nullable(),
-  after: z.number().nullable(),
-  strategy: z.string().nullable(),
-  improved: z.boolean(),
-  worse: z.boolean(),
-  runs: z.number(),
-  eve: z.string().nullable(),
-});
+import { fixResultSchema, type FixResult } from "../lib/fix.ts";
 
 function stars(value: number | null): string {
   return value === null ? "not evaluated" : `${"★".repeat(value)}${"☆".repeat(5 - value)}`;
@@ -24,7 +13,7 @@ export default defineTool({
     "the files array exactly as prepare_fix returned them. A person approves it in the thread before anything is created.",
   inputSchema: z.object({
     auditId: z.string(),
-    results: z.array(RESULT).min(1).max(3),
+    results: z.array(fixResultSchema).min(1).max(3),
     files: z.array(z.string()).min(1).max(20),
   }),
   approval: {

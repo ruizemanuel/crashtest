@@ -1,6 +1,20 @@
 // Pure rules of the fix flow: what the engine's fix result says, when a PR may be opened, what the PR says, and the
 // steps that create it once. Nothing here is imported from the engine; the shapes are the subset of its JSON used.
+import { z } from "zod";
 import { LabInputError } from "./lab.ts";
+
+/** A fix result as open_fix_pr takes it: stars are the engine's whole 1–5 (null is not evaluated). */
+const STARS = z.number().int().min(1).max(5).nullable();
+export const fixResultSchema = z.object({
+  tool: z.string(),
+  before: STARS,
+  after: STARS,
+  strategy: z.string().nullable(),
+  improved: z.boolean(),
+  worse: z.boolean(),
+  runs: z.number().int().min(0),
+  eve: z.string().nullable(),
+});
 
 export interface FixResult {
   tool: string;
