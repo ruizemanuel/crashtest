@@ -843,3 +843,21 @@ test("host capability helpers", () => {
   for (const host of ["api.stripe.com", "slack.com", "api.resend.com", "api.github.com"]) assert.equal(hostSupportsLookup(host), true, host);
   assert.equal(hostSupportsLookup("api.acme.test"), false);
 });
+
+test("a path segment with a long hex part or a UUID inside is an id", () => {
+  const hex32 = "0123456789abcdef0123456789abcdef";
+  assert.equal(
+    normalizeEndpoint("PUT", `https://api.contentful.com/spaces/demo/environments/master/entries/contentful-${hex32}-entry`),
+    "PUT api.contentful.com/spaces/demo/environments/master/entries/:id",
+  );
+  assert.equal(normalizeEndpoint("PUT", `https://api.acme.test/v1/notes/note-${hex32.slice(0, 16)}/published`), "PUT api.acme.test/v1/notes/:id/published");
+  assert.equal(normalizeEndpoint("GET", "https://api.acme.test/files/upload_123e4567-e89b-12d3-a456-426614174000"), "GET api.acme.test/files/:id");
+  // The extension rule still wins for a hex name with an extension.
+  assert.equal(normalizeEndpoint("GET", "https://api.acme.test/files/0123456789abcdef.json"), "GET api.acme.test/files/:id.json");
+});
+
+test("segments without a long hex part or a UUID stay literal", () => {
+  for (const segment of ["order-4213", "payment_intents", "chat.postMessage", "v2-beta", "2026-11-30", "deadbeef-cafe", "access_tokens", `ab-${"c".repeat(15)}`]) {
+    assert.equal(normalizeEndpoint("POST", `https://api.acme.test/v1/${segment}`), `POST api.acme.test/v1/${segment}`);
+  }
+});

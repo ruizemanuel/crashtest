@@ -25,11 +25,24 @@ function isIdLike(segment: string): boolean {
   return ID_SHAPES.some((shape) => shape.test(segment));
 }
 
+const EMBEDDED_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const LONG_HEX = /^[0-9a-f]{16,}$/i;
+
+/**
+ * Whether the segment carries an id inside it: a UUID anywhere, or a part of 16 or more hex characters between
+ * `-`, `_` or `.` (`contentful-<sha256>-entry`, `note-<hex>`). Such an id usually changes per session or per call,
+ * so without this two runs of one tool would write to two endpoints.
+ */
+function embedsId(segment: string): boolean {
+  return EMBEDDED_UUID.test(segment) || segment.split(/[-_.]/).some((part) => LONG_HEX.test(part));
+}
+
 function normalizeSegment(segment: string): string {
   if (isIdLike(segment)) return ":id";
   const dot = segment.lastIndexOf(".");
   // "4213.pdf": only the stem is an id, the extension stays.
   if (dot > 0 && isIdLike(segment.slice(0, dot))) return `:id${segment.slice(dot)}`;
+  if (embedsId(segment)) return ":id";
   return segment;
 }
 
