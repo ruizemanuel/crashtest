@@ -46,17 +46,22 @@ export default defineTool({
     const { openFixGuard, prBody, prBranch, prTitle } = await import("../lib/fix.ts");
     const lab = await openLab(auditId);
     if ("ok" in lab) return { error: lab.error };
+    // Reading the lab resumed it; every exit stops it again.
+    const fail = async (error: string) => {
+      await lab.box.stop();
+      return { error };
+    };
     const text = await lab.box.readText(".ct/fix.json");
     const plan = await savedPlan(lab.box);
-    if (text === null || plan === null) return { error: `audit ${auditId} has no prepared fix: run prepare_fix first` };
+    if (text === null || plan === null) return fail(`audit ${auditId} has no prepared fix: run prepare_fix first`);
     const fix = JSON.parse(text) as { results: FixResult[]; files: string[]; notes: string[] };
     const guard = openFixGuard({ results, files: named }, { results: fix.results, files: fix.files });
-    if (!guard.ok) return { error: guard.error };
+    if (!guard.ok) return fail(guard.error);
 
     const files: { path: string; content: string }[] = [];
     for (const path of fix.files) {
       const content = await lab.box.readText(path);
-      if (content === null) return { error: `the changed file ${path} is missing from the lab` };
+      if (content === null) return fail(`the changed file ${path} is missing from the lab`);
       files.push({ path, content });
     }
     const improved = fix.results.filter((result) => result.improved);

@@ -1,7 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { collectFix, fixTargets, jobState, startFixJob } from "../lib/lab-steps.ts";
+import { collectFix, fixTargets, jobState, startFixJob, stopLab } from "../lib/lab-steps.ts";
 
 const IDENTITY = z.object({
   tools: z.array(z.object({ tool: z.string(), identity: z.array(z.string()), rationale: z.string() })),
@@ -18,33 +18,38 @@ export default defineWorkflowTool({
   }),
   async execute({ auditId, tools }, ctx) {
     "use workflow";
+    // Every failure stops the lab (ending a fix that is still running); its files stay.
+    const fail = async (error: string) => {
+      await stopLab(auditId);
+      return { error };
+    };
     const targets = await fixTargets(auditId, tools);
-    if (!targets.ok) return { error: targets.error };
+    if (!targets.ok) return fail(targets.error);
 
     const response = await ctx.agent("fixer").send(targets.message, { outputSchema: IDENTITY });
     const answer = await response.result();
     if (answer.status !== "completed" || answer.data === undefined) {
-      return { error: `the fixer did not choose the identity fields: ${answer.status === "failed" ? answer.error.message : answer.status}` };
+      return fail(`the fixer did not choose the identity fields: ${answer.status === "failed" ? answer.error.message : answer.status}`);
     }
 
     for (const tool of targets.tools) {
       const choice = answer.data.tools.find((entry) => entry.tool === tool);
-      if (choice === undefined) return { error: `the fixer chose no identity fields for ${tool}` };
+      if (choice === undefined) return fail(`the fixer chose no identity fields for ${tool}`);
       const started = await startFixJob(auditId, tool, choice.identity);
-      if (!started.ok) return { error: started.error };
+      if (!started.ok) return fail(started.error);
       const job = `fix-${tool}`;
       let fix = await jobState(auditId, job);
       for (let i = 0; i < 90 && "state" in fix && fix.state === "running"; i += 1) {
         await sleep("20s");
         fix = await jobState(auditId, job);
       }
-      if (!("state" in fix)) return { error: fix.error };
-      if (fix.state === "failed") return { error: `the fix of ${tool} failed: ${fix.error}` };
-      if (fix.state !== "done") return { error: `the fix of ${tool} did not finish in 30 minutes` };
+      if (!("state" in fix)) return fail(fix.error);
+      if (fix.state === "failed") return fail(`the fix of ${tool} failed: ${fix.error}`);
+      if (fix.state !== "done") return fail(`the fix of ${tool} did not finish in 30 minutes`);
     }
 
     const collected = await collectFix(auditId, targets.tools);
-    if (!collected.ok) return { error: collected.error };
+    if (!collected.ok) return fail(collected.error);
     const { ok: _ok, ...output } = collected;
     return { ...output, identities: answer.data.tools };
   },
