@@ -1,0 +1,102 @@
+# Crashtest agent
+
+The deployed side of Crashtest: an [eve](https://www.npmjs.com/package/eve) agent that crash-tests the tools of other
+eve agents from a GitHub issue. A person with write access comments on an issue of a repository where the Crashtest
+GitHub App is installed; the agent audits the named tools in a sealed lab, posts the report as a comment and, on
+request, prepares a fix that it opens as a pull request only after that person approves it.
+
+The ratings come from the engine in [`packages/engine`](../../packages/engine): each tool's lane kills the agent with
+`kill -9` mid-turn, resumes it and counts the external effects that fire twice. The agent drives that engine; it
+never rates anything itself.
+
+## Use it from an issue
+
+Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new issue comment:
+
+| Comment | What happens |
+| --- | --- |
+| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) in this repository: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a three-line summary. |
+| `@eve-crashtest fix [tools…]` | After an audit: prepares a fix for the tools rated below 4 stars (at most 3) and asks to open a pull request. |
+| `@eve-crashtest approve` / `deny` | Answers the pull-request request. Only the person who asked for the fix can answer it. |
+
+Results describe the lab run only: the agent states them as `In lab: <runs> runs, eve <version>, commit <sha>`,
+and replies in the language of the comment.
+
+An audit of two tools takes about four minutes; a fix of one tool about two and a half. Comments sent while a turn is
+running wait for it instead of interrupting it.
+
+## Who can start a turn
+
+A comment starts a turn only when all of these hold:
+
+- it is a new comment that mentions the bot (edited comments, bots and the App's own comments are ignored);
+- a person (a GitHub user, not a bot or an organization) wrote it;
+- the repository owner is listed in `CRASHTEST_ALLOWED_OWNERS` (an empty list allows nobody);
+- that person has `write`, `maintain` or `admin` permission on the repository.
+
+Any other comment is acknowledged and ignored.
+
+## The lab
+
+Target code never runs in the agent's runtime or in eve's session sandbox, whose network carries the GitHub App's
+credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox), named `ct-<auditId>`:
+
+1. It clones the public repository over HTTPS with no credentials, and no secret or environment variable is passed
+   into it.
+2. While it installs the repository's dependencies (by its root lockfile: pnpm, npm, yarn or bun) and the engine
+   (a fixed commit of this repository), its network allows only `registry.npmjs.org`, `github.com`,
+   `codeload.github.com` and `objects.githubusercontent.com`.
+3. It is sealed with a `deny-all` network policy before every `crashtest` command, including after it was stopped
+   and resumed.
+4. Lanes run one after the other. The workflow tools start each job in the background and poll its exit file with
+   durable sleeps, so no function waits on a lane.
+5. After the report the lab is stopped, keeping its files for a fix; a fix runs `crashtest fix --apply` in the same
+   lab and re-runs the lanes on the patched copy.
+
+The fix's identity fields (the input fields that identify one business operation) are chosen by the `fixer`
+subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request is
+created by the GitHub channel through the REST API, with the App's installation token, once per audit: the branch is
+`crashtest/fix-<auditId>`, and the report comment, the pull request and its link comment carry markers that are
+looked for before anything is written again.
+
+## Environment
+
+| Variable | Meaning |
+| --- | --- |
+| `CRASHTEST_ALLOWED_OWNERS` | Comma-separated repository owners whose repositories may be audited. Empty or unset allows nobody. |
+| `CRASHTEST_ENGINE_REF` | The full commit SHA of this repository whose engine the lab clones. Falls back to `VERCEL_GIT_COMMIT_SHA`; the commit must be pushed. |
+
+The models go through Vercel AI Gateway with the deployment's OIDC token; the lab sandboxes use the same token.
+
+## Set it up
+
+1. Link this directory to a Vercel project and pull its environment: `vercel link`, then `vercel env pull .env.local`
+   (`eve link` does the same once the agent exists).
+2. Add the GitHub channel: `eve add channel/github`, with the events `issue_comment` and
+   `pull_request_review_comment`. Vercel Connect creates the GitHub App; its slug becomes `botName` in
+   `agent/channels/github.ts`.
+3. Give the App only what it needs: Contents, Issues and Pull requests read and write (Metadata read comes with
+   every App).
+4. Set the project's Framework Preset to `eve`, then set `CRASHTEST_ALLOWED_OWNERS` and `CRASHTEST_ENGINE_REF` for
+   production and an AI Gateway budget for the project.
+5. Deploy from this directory with `pnpm exec eve deploy`. Through `npx`, `eve deploy` looks for pnpm in the wrong
+   place and stops at its install step. `.vercelignore` keeps local state (`.eve/`, `.env*`) out of the upload.
+6. Install the App on the repositories to audit, and only those.
+
+Local runs use `eve dev`; outside GitHub the request names the repository: `audit <owner/repo> [appDir] [tools…]`.
+`scripts/lab-smoke.ts` exercises a lab end to end without a model.
+
+## Caps
+
+- The root agent (`anthropic/claude-haiku-5.5`) stops a session at US$0.50 or 40,000 output tokens per window, and
+  the `fixer` (`anthropic/claude-sonnet-5.5`) at US$0.50.
+- At most 8 tools per audit and 3 per fix request.
+- A lab sandbox has 2 vCPUs and a 45-minute session.
+
+## Limits
+
+- Public repositories only: the lab clones without credentials.
+- Lanes run in sequence, in one lab per audit.
+- One audit per comment; a new audit in the same thread starts a new lab.
+- The fix pull request holds the patch only (not the report, the badge or a CI workflow).
+- Labs are stopped, not deleted, after an audit, so their files stay for a fix; nothing deletes them yet.
