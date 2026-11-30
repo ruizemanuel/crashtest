@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@vercel/connect": "2.9.6",
     "@vercel/sandbox": "5.0.0",
     "eve": "1.5.0",
     "zod": "^4.6.7"

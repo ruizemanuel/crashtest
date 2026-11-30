@@ -177,6 +177,9 @@ importers:
 
   apps/crashtest:
     dependencies:
+      '@vercel/connect':
+        specifier: 2.9.6
+        version: 2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))
       '@vercel/sandbox':
         specifier: 5.0.0
         version: 5.0.0
@@ -539,6 +542,32 @@ packages:
     resolution: {integrity: sha512-g9XerViJ/paZujufXYcu5XYI2vU2rtB4sgdpjUHde5RnOkdmpu0ngH46LCFGHoPXO/C+qDPSczIHIRN+8Q2YKQ==}
     engines: {node: '>= 18'}
 
+  '@vercel/connect@2.9.6':
+    resolution: {integrity: sha512-iUX1McxvTxUiTaPHzrMit4jx4XnMUvoim0N0g15Ja3WLG3ZWHykEjNMNU8fLtnep/81/UWuFYfHJiK8C0WdquQ==}
+    peerDependencies:
+      '@ai-sdk/mcp': ^1 || ^2
+      '@auth/core': '>=0.41.3'
+      '@chat-adapter/slack': ^4.0.0
+      '@modelcontextprotocol/sdk': ^1.29.0
+      ai: ^6 || ^7.0.0-beta.0
+      better-auth: '>=1.5.0'
+      eve: '>=0.39.1 || >=1.0.0-0'
+    peerDependenciesMeta:
+      '@ai-sdk/mcp':
+        optional: true
+      '@auth/core':
+        optional: true
+      '@chat-adapter/slack':
+        optional: true
+      '@modelcontextprotocol/sdk':
+        optional: true
+      ai:
+        optional: true
+      better-auth:
+        optional: true
+      eve:
+        optional: true
+
   '@vercel/detect-agent@1.2.5':
     resolution: {integrity: sha512-0krENrjuitlW8s6TJu0MlqCevyCU7K7JK63jZAf7xZ6n17tx+vUEwzHT3sTxawtwZxaW21hu+oFUpoOrm49FsQ==}
     engines: {node: '>=14'}
@@ -551,6 +580,10 @@ packages:
     resolution: {integrity: sha512-5d/Gqvz5BRtN+klLJ3vMeHHbCFZvJx7pkNaRlyIny5WcA/YEH/TzQTmtXyuQ/1tX2kXDWrr3zKoDbHtaOZtCpA==}
     engines: {node: '>=22.19.0'}
 
+  '@vercel/oidc-verify@0.1.0':
+    resolution: {integrity: sha512-RoydSj8cfVMFiTFt/jI2b/9AONORfCkCFZsEvb4zT5D2IN1mWr1m6RFW+utgpnv7LfR8Y/c+Rf0Y/PDBuvqV+A==}
+    engines: {node: '>= 20'}
+
   '@vercel/oidc@3.2.0':
     resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
     engines: {node: '>= 20'}
@@ -561,6 +594,10 @@ packages:
 
   '@vercel/oidc@4.0.9':
     resolution: {integrity: sha512-LBNEPlKHv3ZAhOX2Dcj1hrxdmqYrdzxukGltouKbyjU8IeJvAFSuOHn5X0ZWg0qG2huANcgrHAb03giWeUyubQ==}
+    engines: {node: '>= 20'}
+
+  '@vercel/oidc@5.0.0':
+    resolution: {integrity: sha512-lDKpcgVemApinr+DfFd3LYUac9yarx+Q/I0yJpdSfTdYQMK/Qso7BBYIc1YIgo6czRnpBi3hZTGBrmOrm/A+Xg==}
     engines: {node: '>= 20'}
 
   '@vercel/sandbox@5.0.0':
@@ -1106,6 +1143,14 @@ snapshots:
     dependencies:
       execa: 5.1.1
 
+  '@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))':
+    dependencies:
+      '@vercel/oidc': 5.0.0
+      '@vercel/oidc-verify': 0.1.0
+    optionalDependencies:
+      ai: 7.0.182(zod@4.6.7)
+      eve: 1.5.0(ai@7.0.182(zod@4.6.7))
+
   '@vercel/detect-agent@1.2.5': {}
 
   '@vercel/detect-agent@1.2.7': {}
@@ -1122,6 +1167,10 @@ snapshots:
       undici: 8.12.4
       zod: 4.6.7
 
+  '@vercel/oidc-verify@0.1.0':
+    dependencies:
+      jose: 5.10.0
+
   '@vercel/oidc@3.2.0': {}
 
   '@vercel/oidc@4.0.0':
@@ -1135,6 +1184,11 @@ snapshots:
       '@vercel/cli-config': 0.4.0
       '@vercel/cli-exec': 1.0.1
       jose: 5.10.0
+
+  '@vercel/oidc@5.0.0':
+    dependencies:
+      '@vercel/cli-config': 0.4.0
+      '@vercel/cli-exec': 1.0.1
 
   '@vercel/sandbox@5.0.0':
     dependencies:

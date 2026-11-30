@@ -1,0 +1,45 @@
+// Pure rules of the GitHub channel: who can start a turn, and how a GitHub write is marked so it happens once.
+
+/** Repository permissions that may start an audit. */
+const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
+
+/**
+ * Whether a new comment starts a turn: it mentions the bot, a person wrote it, the repo owner is allow-listed (an
+ * empty list allows nobody), and the person can write to the repo. `reason` names the first rule that failed.
+ */
+export function gateDecision(c: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null }): { start: boolean; reason: string } {
+  if (!c.mentioned) return { start: false, reason: "no mention" };
+  if (c.senderType !== "User") return { start: false, reason: "sender is not a user" };
+  if (!c.allowed.includes(c.owner.toLowerCase())) return { start: false, reason: "owner not allowed" };
+  if (c.permission === null || !WRITE_PERMISSIONS.has(c.permission)) return { start: false, reason: "no write permission" };
+  return { start: true, reason: "start" };
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** eve's GitHub mention rule: `@<botName>` followed by the end or a char that cannot continue a login, any case. */
+export function mentions(body: string, botName: string): boolean {
+  return new RegExp(`@${escapeRegExp(botName.trim())}(?=$|[^A-Za-z0-9_-])`, "iu").test(body);
+}
+
+export function reportMarker(auditId: string): string {
+  return `<!-- crashtest:report:${auditId} -->`;
+}
+
+/** The report comment: the marker, a newline, then the engine's Markdown unchanged. */
+export function reportComment(auditId: string, markdown: string): string {
+  return `${reportMarker(auditId)}\n${markdown}`;
+}
+
+export function hasMarker(bodies: string[], marker: string): boolean {
+  return bodies.some((body) => body.includes(marker));
+}
+
+/** `call.settled` carries no tool name: aggregate_report's output is recognized by its audit id and Markdown. */
+export function isReportOutput(output: unknown): output is { auditId: string; markdown: string } {
+  if (typeof output !== "object" || output === null) return false;
+  const { auditId, markdown } = output as Record<string, unknown>;
+  return typeof auditId === "string" && /^a[0-9a-f]{12}$/.test(auditId) && typeof markdown === "string" && markdown !== "";
+}

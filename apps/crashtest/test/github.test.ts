@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../agent/lib/github.ts";
+
+const START: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null } = { mentioned: true, senderType: "User", owner: "ruizemanuel", allowed: ["ruizemanuel"], permission: "write" };
+
+test("gateDecision", () => {
+  const cases: [string, Partial<typeof START>, boolean, string][] = [
+    ["start", {}, true, "start"],
+    ["admin", { permission: "admin" }, true, "start"],
+    ["maintain", { permission: "maintain" }, true, "start"],
+    ["no mention", { mentioned: false }, false, "no mention"],
+    ["a bot", { senderType: "Bot" }, false, "sender is not a user"],
+    ["an organization", { senderType: "Organization" }, false, "sender is not a user"],
+    ["owner outside the list", { owner: "someone" }, false, "owner not allowed"],
+    ["an empty list", { allowed: [] }, false, "owner not allowed"],
+    ["read", { permission: "read" }, false, "no write permission"],
+    ["triage", { permission: "triage" }, false, "no write permission"],
+    ["no permission", { permission: null }, false, "no write permission"],
+    ["owner case", { owner: "RuizEmanuel" }, true, "start"],
+    ["first failed rule wins", { mentioned: false, senderType: "Bot", permission: null }, false, "no mention"],
+  ];
+  for (const [name, change, start, reason] of cases) {
+    assert.deepEqual(gateDecision({ ...START, ...change }), { start, reason }, name);
+  }
+});
+
+test("mentions uses the channel's token rule", () => {
+  assert.equal(mentions("@crashtest audit examples/acme-support", "crashtest"), true);
+  assert.equal(mentions("please @CrashTest, audit", "crashtest"), true);
+  assert.equal(mentions("@crashtest", "crashtest"), true);
+  assert.equal(mentions("@crashtest-bot audit", "crashtest"), false);
+  assert.equal(mentions("@crashtest_x audit", "crashtest"), false);
+  assert.equal(mentions("email me at a@crashtest.dev", "crashtest"), true);
+  assert.equal(mentions("crashtest audit", "crashtest"), false);
+});
+
+test("a report comment with the audit marker is not posted again", () => {
+  const marker = reportMarker("a0123456789ab");
+  assert.equal(marker, "<!-- crashtest:report:a0123456789ab -->");
+  const markdown = "## Crashtest report\n\n| a | b |\n\n**★☆☆☆☆**\r\ntrailing  \n";
+  const body = reportComment("a0123456789ab", markdown);
+  assert.ok(body.startsWith(`${marker}\n`));
+  assert.equal(body.slice(marker.length + 1), markdown, "the markdown is kept byte for byte");
+
+  assert.equal(hasMarker(["hello", body, "bye"], marker), true);
+  assert.equal(hasMarker(["hello", reportComment("a999999999999", markdown)], marker), false);
+  assert.equal(hasMarker([], marker), false);
+});
+
+test("isReportOutput recognizes aggregate_report's output", () => {
+  assert.equal(isReportOutput({ auditId: "a0123456789ab", markdown: "## r", agent: { stars: 1 }, belowFour: [] }), true);
+  assert.equal(isReportOutput({ auditId: "a0123456789ab", markdown: "" }), false);
+  assert.equal(isReportOutput({ auditId: "nope", markdown: "## r" }), false);
+  assert.equal(isReportOutput({ error: "x" }), false);
+  assert.equal(isReportOutput("## r"), false);
+  assert.equal(isReportOutput(null), false);
+});
