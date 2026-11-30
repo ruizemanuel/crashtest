@@ -2,6 +2,7 @@ packages:
   - packages/*
   - packages/engine/test/fixtures/*
   - examples/*
+  - apps/*
 minimumReleaseAgeExclude:
   - '@mswjs/interceptors@0.45.13'
   - '@ai-sdk/gateway@4.0.155'

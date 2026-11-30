@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  auditIdOf,
+  crashtestCommand,
+  ensureLab,
+  jobStatus,
+  LAB_INSTALL_POLICY,
+  LabInputError,
+  seal,
+  setupScript,
+  shellQuote,
+  startCrashtestJob,
+  startJob,
+  validateAppDir,
+  validateRef,
+  validateRepository,
+  validateTool,
+  type LabBox,
+  type LabClient,
+  type LabCreate,
+  type LabSpec,
+} from "../agent/lib/lab.ts";
+
+/** A lab that keeps its files in memory and records every call, in order. */
+class MemoryBox implements LabBox {
+  readonly files = new Map<string, string>();
+  readonly calls: string[] = [];
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  async run(command: string) {
+    this.calls.push(`run ${command}`);
+    return { exitCode: 0, stdout: "", stderr: "" };
+  }
+  async runDetached(command: string) {
+    this.calls.push(`detached ${command}`);
+  }
+  async readText(path: string) {
+    return this.files.get(path) ?? null;
+  }
+  async writeText(path: string, content: string) {
+    this.calls.push(`write ${path}`);
+    this.files.set(path, content);
+  }
+  async setNetworkPolicy(policy: "deny-all" | { allow: string[] }) {
+    this.calls.push(`policy ${JSON.stringify(policy)}`);
+  }
+  async stop() {
+    this.calls.push("stop");
+  }
+  async remove() {
+    this.calls.push("remove");
+  }
+  /** Marks a job as finished with `code`, as its script would. */
+  finish(job: string, code: number, out = "", err = "") {
+    this.files.set(`.ct/jobs/${job}.out`, out);
+    this.files.set(`.ct/jobs/${job}.err`, err);
+    this.files.set(`.ct/jobs/${job}.exit`, `${code}\n`);
+  }
+}
+
+class MemoryClient implements LabClient {
+  readonly boxes = new Map<string, MemoryBox>();
+  readonly creates: LabCreate[] = [];
+  async find(name: string) {
+    return this.boxes.get(name) ?? null;
+  }
+  async create(spec: LabCreate) {
+    this.creates.push(spec);
+    const box = new MemoryBox(spec.name);
+    this.boxes.set(spec.name, box);
+    return box;
+  }
+}
+
+const ENGINE_REF = "0123456789abcdef0123456789abcdef01234567";
+
+function spec(partial: Partial<LabSpec> = {}): LabSpec {
+  return { auditId: "a0123456789ab", repository: "ruizemanuel/crashtest", ref: null, appDir: "examples/acme-support", engineRef: ENGINE_REF, ...partial };
+}
+
+const CRASHTEST = "node .ct/engine/packages/engine/src/cli.ts";
+
+test("auditIdOf is stable and changes with each part", () => {
+  const parts = { sessionId: "s1", turnId: "t1", repository: "o/r", ref: null, appDir: "." };
+  const id = auditIdOf(parts);
+  assert.match(id, /^a[0-9a-f]{12}$/);
+  assert.equal(auditIdOf({ ...parts }), id);
+  for (const changed of [{ sessionId: "s2" }, { turnId: "t2" }, { repository: "o/x" }, { ref: "main" }, { appDir: "apps/a" }]) {
+    assert.notEqual(auditIdOf({ ...parts, ...changed }), id, JSON.stringify(changed));
+  }
+});
+
+test("ensureLab twice creates one sandbox and starts setup once", async () => {
+  const client = new MemoryClient();
+  const box1 = await ensureLab(client, spec());
+  const box2 = await ensureLab(client, spec());
+
+  assert.equal(box1, box2);
+  assert.deepEqual(client.creates, [
+    { name: "ct-a0123456789ab", gitUrl: "https://github.com/ruizemanuel/crashtest.git", revision: null, networkPolicy: LAB_INSTALL_POLICY },
+  ]);
+  const box = client.boxes.get("ct-a0123456789ab")!;
+  assert.deepEqual(box.calls.filter((call) => call.startsWith("detached ")), ["detached bash .ct/jobs/setup.sh"]);
+  assert.equal(box.files.get(".git/info/exclude"), "/.ct/\n");
+  assert.deepEqual(JSON.parse(box.files.get(".ct/audit.json")!), spec());
+  assert.deepEqual(LAB_INSTALL_POLICY, { allow: ["registry.npmjs.org", "github.com", "codeload.github.com", "objects.githubusercontent.com"] });
+});
+
+test("ensureLab passes the ref as the clone revision", async () => {
+  const client = new MemoryClient();
+  await ensureLab(client, spec({ ref: "main" }));
+  assert.equal(client.creates[0]?.revision, "main");
+});
+
+test("startJob does not restart a job that has a started marker", async () => {
+  const box = new MemoryBox("ct-x");
+  await startJob(box, "plan", "echo hi");
+  await startJob(box, "plan", "echo hi");
+
+  assert.deepEqual(box.calls.filter((call) => call.startsWith("detached ")), ["detached bash .ct/jobs/plan.sh"]);
+  assert.equal(box.files.get(".ct/jobs/plan.sh"), "( echo hi ) > .ct/jobs/plan.out 2> .ct/jobs/plan.err; echo $? > .ct/jobs/plan.exit\n");
+  assert.ok(box.files.has(".ct/jobs/plan.started"));
+  assert.ok(box.calls.indexOf("write .ct/jobs/plan.started") < box.calls.indexOf("detached bash .ct/jobs/plan.sh"), "the marker is written before the job starts");
+});
+
+test("jobStatus reads absent, running, done and failed", async () => {
+  const box = new MemoryBox("ct-x");
+  assert.deepEqual(await jobStatus(box, "lane"), { state: "absent" });
+
+  await startJob(box, "lane", "true");
+  assert.deepEqual(await jobStatus(box, "lane"), { state: "running" });
+
+  box.finish("lane", 0, '{"ok":true}\n');
+  assert.deepEqual(await jobStatus(box, "lane"), { state: "done", exitCode: 0, stdout: '{"ok":true}\n', stderrTail: "" });
+
+  const err = `${"x".repeat(2500)}END`;
+  box.finish("lane", 2, "", err);
+  const failed = await jobStatus(box, "lane");
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.exitCode, 2);
+  assert.equal(failed.stderrTail, err.slice(-2000));
+  assert.equal(failed.stderrTail?.length, 2000);
+});
+
+test("seal sets deny-all, then writes the sealed marker", async () => {
+  const box = new MemoryBox("ct-x");
+  await seal(box);
+  assert.deepEqual(box.calls, ['policy "deny-all"', "write .ct/sealed"]);
+});
+
+/** Each crashtest job start, with the last network policy set before it. */
+function policyBeforeEachCrashtest(box: MemoryBox): string[] {
+  const seen: string[] = [];
+  let policy = "none";
+  for (const call of box.calls) {
+    if (call.startsWith("policy ")) policy = call.slice("policy ".length);
+    if (call.startsWith("detached ") && box.files.get(`.ct/jobs/${call.match(/jobs\/(.+)\.sh$/)![1]}.sh`)!.includes(CRASHTEST)) seen.push(policy);
+  }
+  return seen;
+}
+
+test("seal comes before every crashtest job, also on a resumed lab", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureLab(client, spec())) as MemoryBox;
+
+  await assert.rejects(startCrashtestJob(box, spec(), "plan", ["plan", "--json"]), /setup/);
+  assert.equal(box.calls.filter((call) => call.startsWith("policy ")).length, 0, "nothing is sealed before setup is done");
+  assert.equal(box.files.has(".ct/jobs/plan.started"), false, "nothing starts before setup is done");
+
+  box.finish("setup", 0);
+  await startCrashtestJob(box, spec(), "plan", ["plan", "--json"]);
+  await startCrashtestJob(box, spec(), "lane-a", ["lane", "--tool", "a", "--json"]);
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"', '"deny-all"']);
+  assert.ok(box.files.has(".ct/sealed"));
+
+  // A resume: the lab is found again, and its policy may have been reset in between.
+  await ensureLab(client, spec());
+  await box.setNetworkPolicy(LAB_INSTALL_POLICY);
+  await startCrashtestJob(box, spec(), "report", ["report"]);
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"', '"deny-all"', '"deny-all"']);
+  assert.equal(client.creates.length, 1);
+});
+
+test("startCrashtestJob refuses a lab whose setup failed", async () => {
+  const box = new MemoryBox("ct-x");
+  await startJob(box, "setup", "false");
+  box.finish("setup", 3, "", "no lockfile at the repo root\n");
+  await assert.rejects(startCrashtestJob(box, spec(), "plan", ["plan", "--json"]), /setup/);
+  assert.equal(box.files.has(".ct/jobs/plan.started"), false);
+});
+
+test("unsafe names and paths are rejected and quoting is exact", () => {
+  for (const bad of ["../x", "a;b", "$(id)", "a b", "", "x".repeat(65)]) {
+    assert.throws(() => validateTool(bad), LabInputError, `tool ${JSON.stringify(bad)}`);
+  }
+  assert.equal(validateTool("refund_payment"), "refund_payment");
+  assert.equal(validateTool("add-label"), "add-label");
+
+  for (const bad of ["../x", "/etc", "a/../b", "a//b", "a b", "..", "a/", "C:\\x", "a;b"]) {
+    assert.throws(() => validateAppDir(bad), LabInputError, `appDir ${JSON.stringify(bad)}`);
+  }
+  for (const good of [".", "examples/acme-support", "apps/my.agent"]) assert.equal(validateAppDir(good), good);
+
+  for (const bad of ["a;b", "$(x)", "a b", "", "x".repeat(101)]) {
+    assert.throws(() => validateRef(bad), LabInputError, `ref ${JSON.stringify(bad)}`);
+  }
+  assert.equal(validateRef("feature/x-1.2"), "feature/x-1.2");
+
+  for (const bad of ["owner", "o/r/x", "o r/x", "o/$(id)", "../r"]) {
+    assert.throws(() => validateRepository(bad), LabInputError, `repository ${JSON.stringify(bad)}`);
+  }
+  assert.equal(validateRepository("ruizemanuel/crashtest"), "ruizemanuel/crashtest");
+
+  assert.throws(() => validateTool("a;b"), (err: unknown) => err instanceof LabInputError && err.message.includes('"a;b"') && err.message.includes("^[A-Za-z0-9_-]{1,64}$"));
+
+  assert.equal(shellQuote("it's"), "'it'\\''s'");
+  assert.equal(shellQuote("$(id)"), "'$(id)'");
+  assert.equal(crashtestCommand(spec(), ["lane", "--tool", "t"]), `${CRASHTEST} 'lane' '--tool' 't' --app 'examples/acme-support'`);
+});
+
+test("setupScript installs by the root lockfile and pins the engine ref", () => {
+  const script = setupScript(spec());
+  assert.match(script, /^set -euo pipefail$/m);
+  assert.match(script, /git rev-parse HEAD > \.ct\/commit/);
+  for (const lockfile of ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"]) assert.ok(script.includes(lockfile), lockfile);
+  assert.match(script, /pnpm install --frozen-lockfile/);
+  assert.match(script, /npm ci/);
+  assert.match(script, /yarn install --immutable/);
+  assert.match(script, /yarn install --frozen-lockfile/);
+  assert.match(script, /npx --yes bun install --frozen-lockfile/);
+  assert.match(script, /no lockfile at the repo root/);
+  assert.match(script, /exit 3/);
+  assert.ok(script.includes(`git fetch --depth 1 ${shellQuote("https://github.com/ruizemanuel/crashtest.git")} ${shellQuote(ENGINE_REF)}`));
+  assert.match(script, /git checkout -q --detach FETCH_HEAD/);
+  assert.match(script, /pnpm install --frozen-lockfile --prod --filter eve-crashtest/);
+  assert.ok(script.indexOf("rev-parse HEAD") < script.indexOf("pnpm-lock.yaml"), "the commit is recorded before the install");
+  assert.ok(script.indexOf("exit 3") < script.indexOf("git fetch"), "the engine is cloned after the repo's install");
+});

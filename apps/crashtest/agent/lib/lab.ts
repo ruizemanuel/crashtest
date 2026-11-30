@@ -1,0 +1,188 @@
+// The lab: one Vercel Sandbox per audit that holds a credential-free clone of the audited repo and runs the crashtest
+// engine against it. Everything here is written to be called again after a crash or a replayed workflow step: the
+// sandbox has a deterministic name, files are whole-file writes, and a job starts only once (its started marker).
+// Target code only ever runs inside the lab, and every `crashtest` command runs after the lab is sealed (`deny-all`).
+import { createHash } from "node:crypto";
+
+export interface LabBox {
+  readonly name: string;
+  run(command: string): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  runDetached(command: string): Promise<void>;
+  /** The file's text, or null when it does not exist. Paths are relative to the repo root. */
+  readText(path: string): Promise<string | null>;
+  writeText(path: string, content: string): Promise<void>;
+  setNetworkPolicy(policy: "deny-all" | { allow: string[] }): Promise<void>;
+  stop(): Promise<void>;
+  remove(): Promise<void>;
+}
+
+export interface LabCreate {
+  name: string;
+  gitUrl: string;
+  revision: string | null;
+  networkPolicy: { allow: string[] };
+}
+
+export interface LabClient {
+  find(name: string): Promise<LabBox | null>;
+  create(spec: LabCreate): Promise<LabBox>;
+}
+
+export interface LabSpec {
+  auditId: string;
+  repository: string;
+  ref: string | null;
+  appDir: string;
+  engineRef: string;
+}
+
+/** The hosts the lab may reach while it installs dependencies; after setup it is sealed with `deny-all`. */
+export const LAB_INSTALL_POLICY = { allow: ["registry.npmjs.org", "github.com", "codeload.github.com", "objects.githubusercontent.com"] };
+
+/** Where the lab fetches the engine from, at a pinned commit. */
+export const ENGINE_REPOSITORY = "https://github.com/ruizemanuel/crashtest.git";
+
+/** A tool name, app dir, ref or repository that is not safe to use. */
+export class LabInputError extends Error {
+  override name = "LabInputError";
+}
+
+const TOOL = /^[A-Za-z0-9_-]{1,64}$/;
+const APP_DIR = /^(\.|[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*)$/;
+const REF = /^[A-Za-z0-9._/-]{1,100}$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function checked(kind: string, value: string, rule: RegExp, extra = true): string {
+  if (!rule.test(value) || !extra) throw new LabInputError(`${kind} ${JSON.stringify(value)} must match ${rule.source}${kind === "appDir" ? " with no .. segment" : ""}`);
+  return value;
+}
+
+export function validateTool(name: string): string {
+  return checked("tool name", name, TOOL);
+}
+
+export function validateAppDir(dir: string): string {
+  return checked("appDir", dir, APP_DIR, !dir.split("/").includes(".."));
+}
+
+export function validateRef(ref: string): string {
+  return checked("ref", ref, REF);
+}
+
+export function validateRepository(repository: string): string {
+  return checked("repository", repository, REPOSITORY, !repository.split("/").some((part) => part === "." || part === ".."));
+}
+
+/** A single-quoted shell word: `'` becomes `'\''`. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** `a` plus 12 hex chars of SHA-256 over the session, turn, repository, ref and app dir. */
+export function auditIdOf(parts: { sessionId: string; turnId: string; repository: string; ref: string | null; appDir: string }): string {
+  const text = [parts.sessionId, parts.turnId, parts.repository, parts.ref ?? "", parts.appDir].join("\n");
+  return `a${createHash("sha256").update(text).digest("hex").slice(0, 12)}`;
+}
+
+export function labName(auditId: string): string {
+  return `ct-${auditId}`;
+}
+
+/**
+ * The lab's setup job: record the commit, install the repo's dependencies at its root by lockfile, then clone the
+ * engine at the pinned commit and install its production dependencies. It runs while the install policy is on.
+ */
+export function setupScript(spec: LabSpec): string {
+  return [
+    "set -euo pipefail",
+    "mkdir -p .ct",
+    "git rev-parse HEAD > .ct/commit",
+    "if [ -f pnpm-lock.yaml ]; then",
+    "  corepack enable 2>/dev/null || sudo corepack enable",
+    "  pnpm install --frozen-lockfile",
+    "elif [ -f package-lock.json ]; then",
+    "  npm ci",
+    "elif [ -f yarn.lock ]; then",
+    "  corepack enable 2>/dev/null || sudo corepack enable",
+    "  if [ -f .yarnrc.yml ]; then yarn install --immutable; else yarn install --frozen-lockfile; fi",
+    "elif [ -f bun.lock ] || [ -f bun.lockb ]; then",
+    "  npx --yes bun install --frozen-lockfile",
+    "else",
+    '  echo "no lockfile at the repo root" >&2',
+    "  exit 3",
+    "fi",
+    "rm -rf .ct/engine",
+    "mkdir -p .ct/engine",
+    "cd .ct/engine",
+    "git init -q",
+    `git fetch --depth 1 ${shellQuote(ENGINE_REPOSITORY)} ${shellQuote(spec.engineRef)}`,
+    "git checkout -q --detach FETCH_HEAD",
+    "corepack enable 2>/dev/null || sudo corepack enable",
+    "pnpm install --frozen-lockfile --prod --filter eve-crashtest",
+    "",
+  ].join("\n");
+}
+
+/** A `crashtest` command line, run from the repo root (the sandbox's working directory). */
+export function crashtestCommand(spec: LabSpec, args: string[]): string {
+  return `node .ct/engine/packages/engine/src/cli.ts ${args.map(shellQuote).join(" ")} --app ${shellQuote(spec.appDir)}`;
+}
+
+/** The audit's lab: found by name or created with the install policy, then set up once. */
+export async function ensureLab(client: LabClient, spec: LabSpec): Promise<LabBox> {
+  const name = labName(spec.auditId);
+  const box =
+    (await client.find(name)) ??
+    (await client.create({ name, gitUrl: `https://github.com/${spec.repository}.git`, revision: spec.ref, networkPolicy: LAB_INSTALL_POLICY }));
+  // `.ct/` stays out of git, so the report does not see the clone as dirty.
+  await box.writeText(".git/info/exclude", "/.ct/\n");
+  await box.writeText(".ct/audit.json", `${JSON.stringify(spec, null, 2)}\n`);
+  await startJob(box, "setup", setupScript(spec));
+  return box;
+}
+
+function jobPath(job: string, ext: string): string {
+  return `.ct/jobs/${job}.${ext}`;
+}
+
+/** Starts `command` in the background unless the job was started before; its output and exit code land in files. */
+export async function startJob(box: LabBox, job: string, command: string): Promise<void> {
+  if ((await box.readText(jobPath(job, "started"))) !== null) return;
+  await box.writeText(jobPath(job, "sh"), `( ${command} ) > ${jobPath(job, "out")} 2> ${jobPath(job, "err")}; echo $? > ${jobPath(job, "exit")}\n`);
+  await box.writeText(jobPath(job, "started"), "started\n");
+  await box.runDetached(`bash ${jobPath(job, "sh")}`);
+}
+
+export interface JobStatus {
+  state: "absent" | "running" | "done" | "failed";
+  exitCode?: number;
+  stdout?: string;
+  stderrTail?: string;
+}
+
+export async function jobStatus(box: LabBox, job: string): Promise<JobStatus> {
+  if ((await box.readText(jobPath(job, "started"))) === null) return { state: "absent" };
+  const exit = await box.readText(jobPath(job, "exit"));
+  if (exit === null || exit.trim() === "") return { state: "running" };
+  const exitCode = Number.parseInt(exit.trim(), 10);
+  const stdout = (await box.readText(jobPath(job, "out"))) ?? "";
+  const stderr = (await box.readText(jobPath(job, "err"))) ?? "";
+  return { state: exitCode === 0 ? "done" : "failed", exitCode, stdout, stderrTail: stderr.slice(-2000) };
+}
+
+/** Cuts the lab off the network. */
+export async function seal(box: LabBox): Promise<void> {
+  await box.setNetworkPolicy("deny-all");
+  await box.writeText(".ct/sealed", "deny-all\n");
+}
+
+/**
+ * The only way to start a `crashtest` command: after setup is done, and after sealing the lab again every time, so a
+ * resumed lab whose policy was reset never runs target code with network.
+ */
+export async function startCrashtestJob(box: LabBox, spec: LabSpec, job: string, args: string[]): Promise<void> {
+  const setup = await jobStatus(box, "setup");
+  if (setup.state !== "done") throw new Error(`the lab ${box.name} is not set up: the setup job is ${setup.state}`);
+  await seal(box);
+  await startJob(box, job, crashtestCommand(spec, args));
+}

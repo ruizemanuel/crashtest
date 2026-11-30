@@ -28,6 +28,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm --filter eve-crashtest test
+      - run: pnpm --filter crashtest test
       - run: pnpm --filter eve-crashtest test:e2e:smoke
 
   e2e-full:
