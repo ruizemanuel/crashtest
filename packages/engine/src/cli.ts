@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { audit, auditLane, planAudit, reportFiles, type AuditPlan } from "./audit.ts";
+import { audit, auditLane, planAudit, reportFiles, reportFromLanes, type AuditPlan, type ReportFiles } from "./audit.ts";
 import { loadConfig, type CrashtestConfig } from "./config.ts";
 import { killAllTracked } from "./driver/process.ts";
 import { ConfigError, EngineError } from "./errors.ts";
@@ -25,12 +25,14 @@ Commands:
   plan     discover the agent's tools and plan the crash cells
   run      crash-test every tool and write the report
   lane     crash-test a single tool
+  report   build the report from the lanes saved by lane
   fix      propose a patch for a tool that a crash makes run twice, judged by its lane
   badge    render a rating badge from a report
 
 Command options:
   plan   [--app <dir>] [--config <file>] [--json]
   lane   --tool <name> [--app <dir>] [--config <file>] [--json] [--keep-lab]
+  report [--app <dir>] [--config <file>]
   run    [--app <dir>] [--config <file>] [--tools <a,b>] [--install] [--keep-lab] [--min-stars <1-5>]
   fix    (--tool <name> | --all) [--identity <a,b>] [--report <file>] [--apply] [--app <dir>] [--config <file>]
   badge  [--report <file>] [--out <file>]
@@ -47,6 +49,7 @@ Options:
 const OPTIONS = {
   plan: { values: ["app", "config"], switches: ["json"] },
   lane: { values: ["app", "config", "tool"], switches: ["json", "keep-lab"] },
+  report: { values: ["app", "config"], switches: [] },
   run: { values: ["app", "config", "tools", "min-stars"], switches: ["install", "keep-lab"] },
   fix: { values: ["app", "config", "tool", "identity", "report"], switches: ["all", "apply"] },
   badge: { values: ["report", "out"], switches: [] },
@@ -57,6 +60,7 @@ type CommandName = keyof typeof OPTIONS;
 type Command =
   | { name: "plan"; app: string; config: string | undefined; json: boolean }
   | { name: "lane"; app: string; config: string | undefined; tool: string; json: boolean; keepLab: boolean }
+  | { name: "report"; app: string; config: string | undefined }
   | { name: "run"; app: string; config: string | undefined; tools: string[] | undefined; install: boolean; keepLab: boolean; minStars: Stars | undefined }
   | {
       name: "fix";
@@ -145,6 +149,8 @@ function parseCommand(name: CommandName, args: string[]): Command {
       if (tool === undefined) throw new UsageError("lane needs --tool <name>");
       return { name, app, config: value("config"), tool, json: on("json"), keepLab: on("keep-lab") };
     }
+    case "report":
+      return { name, app, config: value("config") };
     case "run":
       return {
         name,
@@ -204,6 +210,11 @@ function laneLine(lane: LaneResult, eve: EveFacts): string {
 function agentLine(r: Report): string {
   const { stars, evaluated, total } = r.agent;
   return `Agent rating: ${ratingText(stars)} · ${evaluated} of ${total} tools evaluated · In lab: ${r.lab.cells} cells · eve ${r.eve.version} · commit ${commitLabel(r.target)}\n`;
+}
+
+/** What `run` and `report` print once the report files are written. */
+function reportText(r: Report, files: ReportFiles): string {
+  return `Report: ${files.markdown}\n${agentLine(r)}`;
 }
 
 /** Why the agent misses `--min-stars`, or null when it meets the bar. Not evaluated counts as below it. */
@@ -302,10 +313,17 @@ async function execute(c: Command): Promise<number> {
       process.stdout.write(c.json ? json(lane) : laneLine(lane, eve));
       return 0;
     }
+    case "report": {
+      // The config is checked like every command's, though the report needs nothing from it.
+      loadConfig(c.app, c.config);
+      const { report, files } = reportFromLanes({ appDir: c.app });
+      process.stdout.write(reportText(report, files));
+      return 0;
+    }
     case "run": {
       const config = loadConfig(c.app, c.config);
       const { report, files } = await audit({ appDir: c.app, tools: c.tools, config, install: c.install, keepLab: c.keepLab, onProgress: progress });
-      process.stdout.write(`Report: ${files.markdown}\n${agentLine(report)}`);
+      process.stdout.write(reportText(report, files));
       const miss = belowBar(report, c.minStars);
       if (miss === null) return 0;
       process.stderr.write(`crashtest: ${miss}\n`);

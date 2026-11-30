@@ -47,6 +47,21 @@ test("--version prints the package version", async () => {
   assert.equal(out.text().trim(), "0.1.0");
 });
 
+test("the CLI runs from its TypeScript source", () => {
+  // The hosted lab runs the engine this way, from a git checkout with no build step.
+  const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "cli.ts");
+  const result = spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8", timeout: 30_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "0.1.0\n");
+});
+
+test("usage lists the report command", async () => {
+  const out = stdout();
+  assert.equal(await main(["--help"]), 0);
+  assert.match(out.text(), /^ {2}report +build the report from the lanes saved by lane$/m);
+  assert.match(out.text(), /^ {2}report +\[--app <dir>\] \[--config <file>\]$/m);
+});
+
 test("the CLI process handles SIGINT, SIGTERM and SIGHUP alike, exiting with 128 + the signal number", () => {
   const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "cli.ts");
   // Emitting the signal event stands in for the signal itself, which Windows cannot deliver to a Node process.

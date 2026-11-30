@@ -54,7 +54,8 @@ npx crashtest run --min-stars 4
 | Command | What it does |
 | --- | --- |
 | `crashtest plan` | Discovers the tools and prints the plan. Never starts `eve dev`. |
-| `crashtest lane --tool <name>` | Crash-tests one tool and prints its rating. Writes no report files. |
+| `crashtest lane --tool <name>` | Crash-tests one tool, prints its rating and saves the lane for `report`. Writes no report files. |
+| `crashtest report` | Writes the report and the badge from the lanes that `lane` saved. Runs nothing. |
 | `crashtest run` | Crash-tests every tool and writes the report and the badge. |
 | `crashtest fix --tool <name>` | Proposes a patch for a tool that runs twice and re-runs its lane on a patched lab copy. |
 | `crashtest badge` | Renders the badge again from a `report.json`. |
@@ -104,6 +105,21 @@ Runs the lane of one tool: the two baselines and the four crash cells, with retr
 prints one line such as `send_message: ★☆☆☆☆ (1/5) · In lab: 10 cells · eve 1.5.0`; with `--json` it prints the
 whole lane result instead (the rating with every cell's verdict, the number of runs and the wall time). A tool
 that crashtest did not find, or one that it skips, is an error. The evidence stays in `.crashtest/runs/<tool>/`.
+
+The lane is also saved to `.crashtest/lanes/<tool>.json`, with the eve version it ran on, replacing an earlier lane
+of the same tool. `run` saves its lanes there too.
+
+### `crashtest report`
+
+```
+crashtest report [--app <dir>] [--config <file>]
+```
+
+Builds the report from every lane saved in `.crashtest/lanes/`, sorted by tool, and writes `.crashtest/report.json`,
+`.crashtest/report.md` and `.crashtest/badge.svg` as `run` does; stdout gets the same two lines. It runs no cell, so
+the tools of separate `lane` commands end up in one report. No saved lane is an error, and so are lanes that ran on
+different eve versions. The report covers only the saved lanes: a tool that `eve info` did not list has no lane and
+is left out, where `run` would show it as not evaluated.
 
 ### `crashtest run`
 

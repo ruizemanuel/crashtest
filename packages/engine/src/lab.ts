@@ -14,7 +14,7 @@ export interface Lab {
   eveVersion: string;
 }
 
-const OUT_GITIGNORE = "lab/\nlab-*/\nruns/\n";
+const OUT_GITIGNORE = "lab/\nlab-*/\nruns/\nlanes/\n";
 
 /** Path segments that are never copied: dependencies, VCS data, runtime state and earlier audit output. */
 const EXCLUDED_SEGMENTS = new Set(["node_modules", ".git", ".eve", ".crashtest", ".vercel", ".ct-run", ".spike"]);

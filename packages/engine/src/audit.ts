@@ -13,6 +13,7 @@ import { applyOverlay } from "./overlay.ts";
 import { installDependencies } from "./package-manager.ts";
 import { renderBadge } from "./report/badge.ts";
 import { buildReport } from "./report/build.ts";
+import { readLaneFiles, writeLaneFile } from "./report/lanes.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import type { CellId, EveFacts, LaneResult, Report, ToolInfo } from "./types.ts";
 
@@ -97,13 +98,40 @@ function runnableTool(discovery: Discovery, name: string): ToolInfo {
   return tool;
 }
 
-/** Runs the lane of one tool. No report files are written; the evidence stays in `<outDir>/runs/<tool>/`. */
+/** Runs one tool's lane and saves it to `<app>/.crashtest/lanes/<tool>.json`, for a later `report`. */
+async function runSavedLane(lab: Lab, discovery: Discovery, tool: ToolInfo, o: { config: CrashtestConfig; onProgress?: (line: string) => void }): Promise<LaneResult> {
+  const lane = await runLane({ lab, tool, config: o.config, onProgress: o.onProgress });
+  writeLaneFile(lab.appDir, discovery.eve, lane);
+  return lane;
+}
+
+/**
+ * Runs the lane of one tool. The report files are not written; the lane is saved to `<app>/.crashtest/lanes/` and its
+ * evidence stays in `<outDir>/runs/<tool>/`.
+ */
 export async function auditLane(o: AuditLaneOptions): Promise<{ lane: LaneResult; tool: ToolInfo; eve: EveFacts }> {
   return withLab(appDirOf(o.appDir), o.config, o.keepLab ?? false, o.onProgress, async (lab, discovery) => {
     const tool = runnableTool(discovery, o.tool);
-    const lane = await runLane({ lab, tool, config: o.config, onProgress: o.onProgress });
+    const lane = await runSavedLane(lab, discovery, tool, o);
     return { lane, tool, eve: discovery.eve };
   });
+}
+
+/** The report of the lanes saved in `<app>/.crashtest/lanes/`, written like `audit` writes it. No lab is made. */
+export function reportFromLanes(o: { appDir: string }): { report: Report; files: ReportFiles } {
+  const appDir = appDirOf(o.appDir);
+  const { eve, lanes } = readLaneFiles(appDir);
+  const outDir = join(appDir, ".crashtest");
+  const report = buildReport({ appDir, eve, lanes, skipped: [], outDir });
+  return { report, files: writeReport(outDir, report) };
+}
+
+function writeReport(outDir: string, report: Report): ReportFiles {
+  const files = reportFiles(outDir);
+  writeFileSync(files.json, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(files.markdown, renderMarkdown(report));
+  writeFileSync(files.badge, renderBadge(report));
+  return files;
 }
 
 /** Discovers one tool (its file and input schema) in a lab that is removed again, without starting `eve dev`. */
@@ -119,13 +147,9 @@ export async function audit(o: AuditOptions): Promise<{ report: Report; lanes: L
     const { tools, skipped } = selectTools(discovery, o.tools);
     for (const skip of skipped) o.onProgress?.(`[crashtest] ${skip.name} skipped: ${skip.reason}`);
     const lanes: LaneResult[] = [];
-    for (const tool of tools) lanes.push(await runLane({ lab, tool, config: o.config, onProgress: o.onProgress }));
+    for (const tool of tools) lanes.push(await runSavedLane(lab, discovery, tool, o));
     const report = buildReport({ appDir: lab.appDir, eve: discovery.eve, lanes, skipped, outDir: lab.outDir });
-    const files = reportFiles(lab.outDir);
-    writeFileSync(files.json, `${JSON.stringify(report, null, 2)}\n`);
-    writeFileSync(files.markdown, renderMarkdown(report));
-    writeFileSync(files.badge, renderBadge(report));
-    return { report, lanes, files };
+    return { report, lanes, files: writeReport(lab.outDir, report) };
   });
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -67,6 +67,31 @@ test("smoke: run writes report, markdown and badge", E2E, async (t) => {
   );
   assert.match(run.stderr, /^\[crashtest\] naive baseline-1 a1 port=\d+$/m, "progress goes to stderr");
   assert.doesNotMatch(run.stdout + run.stderr + markdown, BANNED);
+});
+
+test("smoke: report builds the agent report from saved lanes", E2E, async (t) => {
+  // A copy inside the zoo's output finds the zoo's node_modules upward, and holds no lanes from the other tests.
+  const copy = join(outDir, "report-copy");
+  rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
+  for (const entry of ["package.json", "agent"]) cpSync(join(zooDir, entry), join(copy, entry), { recursive: true });
+  t.after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 3 }));
+
+  const lane = await cli(t, ["lane", "--tool", "naive", "--app", copy]);
+  assert.equal(lane.code, 0, lane.stderr);
+  const saved = JSON.parse(readFileSync(join(copy, ".crashtest", "lanes", "naive.json"), "utf8")) as { lane: { runs: number } };
+
+  const run = await cli(t, ["report", "--app", copy]);
+  assert.equal(run.code, 0, run.stderr);
+  const copyOut = join(copy, ".crashtest");
+  const report = JSON.parse(readFileSync(join(copyOut, "report.json"), "utf8")) as Report;
+  assert.deepEqual(report.tools.map((rating) => rating.tool), ["naive"]);
+  assert.equal(report.agent.stars, 1);
+  assert.equal(report.lab.cells, saved.lane.runs);
+  assert.ok(existsSync(join(copyOut, "report.md")), "report.md is written");
+  assert.equal(
+    run.stdout,
+    `Report: ${join(copyOut, "report.md")}\nAgent rating: ★☆☆☆☆ (1/5) · 1 of 1 tools evaluated · In lab: ${report.lab.cells} cells · eve 1.5.0 · commit ${commitLabel(report.target)}\n`,
+  );
 });
 
 test("--min-stars fails the run below the bar", E2E, async (t) => {
