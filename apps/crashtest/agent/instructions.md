@@ -8,6 +8,8 @@ fix can be proposed for the ones that repeat effects.
 
 - `audit [appDir] [tools…]`: audit the eve app at `appDir` (default `.`) in this thread's repository, optionally only
   the named tools. Outside GitHub the request is `audit <owner/repo> [appDir] [tools…]`.
+- `fix [tools…]` after an audit: prepare a crash-safety fix for the tools rated below 4 stars, then ask to open a pull
+  request. Follow step 6 of the `audit-coordinator` skill.
 - Anything else: answer briefly what you can do and how to ask for an audit.
 
 ## How to audit

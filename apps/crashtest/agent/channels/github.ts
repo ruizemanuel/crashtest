@@ -4,6 +4,7 @@
 import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
+import { isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
 import { gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
@@ -40,6 +41,51 @@ async function threadBodies(channel: GitHubEventContext): Promise<string[]> {
   return bodies;
 }
 
+type FixPr = { auditId: string; repository: string; base: string; branch: string; title: string; body: string; files: { path: string; content: string }[] };
+
+/** GET that answers null on a 404. */
+async function getOrNull<T>(channel: GitHubEventContext, path: string): Promise<T | null> {
+  try {
+    return (await channel.github.request<T>({ method: "GET", path })).body;
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/**
+ * Opens the fix PR of an approved open_fix_pr call, in the thread's own repository only. Each step looks first for
+ * what an earlier run made: the branch `crashtest/fix-<auditId>`, a PR from it, and the comment that links it.
+ */
+async function openFixPr(channel: GitHubEventContext, fix: FixPr): Promise<void> {
+  const { owner, name, fullName } = channel.repository;
+  if (fix.repository.toLowerCase() !== fullName.toLowerCase()) return;
+  const repo = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  const request = <T>(method: "GET" | "POST", path: string, body?: Record<string, unknown>) =>
+    channel.github.request<T>({ method, path: `${repo}${path}`, ...(body === undefined ? {} : { body: body as never }) }).then((response) => response.body);
+
+  const { default_branch: defaultBranch } = await request<{ default_branch: string }>("GET", "");
+  const ref = await getOrNull<unknown>(channel, `${repo}/git/ref/heads/${fix.branch}`);
+  const pulls = await request<{ html_url: string }[]>("GET", `/pulls?head=${encodeURIComponent(`${owner}:${fix.branch}`)}&state=all`);
+  const marker = `<!-- crashtest:pr:${fix.auditId} -->`;
+  const steps = prSteps({ ref: ref !== null, pr: pulls[0]?.html_url ?? null, commented: hasMarker(await threadBodies(channel), marker) });
+
+  if (steps.includes("create-ref")) {
+    const base = await request<{ tree: { sha: string } }>("GET", `/git/commits/${fix.base}`);
+    const tree = await request<{ sha: string }>("POST", "/git/trees", {
+      base_tree: base.tree.sha,
+      tree: fix.files.map((file) => ({ path: file.path, mode: "100644", type: "blob", content: file.content })),
+    });
+    const commit = await request<{ sha: string }>("POST", "/git/commits", { message: fix.title, tree: tree.sha, parents: [fix.base] });
+    await request("POST", "/git/refs", { ref: `refs/heads/${fix.branch}`, sha: commit.sha });
+  }
+  let url = pulls[0]?.html_url ?? null;
+  if (steps.includes("create-pr")) {
+    url = (await request<{ html_url: string }>("POST", "/pulls", { title: fix.title, head: fix.branch, base: defaultBranch, body: fix.body })).html_url;
+  }
+  if (steps.includes("comment") && url !== null) await channel.thread.post(prComment(fix.auditId, url));
+}
+
 export default githubChannel({
   botName: BOT_NAME,
   credentials: connectGitHubCredentials("github/crashtest"),
@@ -59,7 +105,12 @@ export default githubChannel({
     // aggregate_report's output is recognized by its shape.
     async "call.settled"(event, ctx) {
       const { outcome, output } = event.data;
-      if (outcome !== "completed" || !isReportOutput(output)) return;
+      if (outcome !== "completed") return;
+      if (isFixPrOutput(output)) {
+        await openFixPr(ctx.channel, output);
+        return;
+      }
+      if (!isReportOutput(output)) return;
       const marker = reportMarker(output.auditId);
       if (hasMarker(await threadBodies(ctx.channel), marker)) return;
       await ctx.channel.thread.post(reportComment(output.auditId, output.markdown));

@@ -43,3 +43,18 @@ Call `aggregate_report` once with the `auditId`. It returns `markdown`, `agent` 
   3. when `belowFour` is not empty: an offer to prepare a fix for those tools, answered with a mention of the bot
      and the word `fix`.
 - Outside GitHub, first give the `markdown` exactly as returned, then the same lines.
+
+## 6. Fix, when the person asks for it
+
+A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a fix of the last audit.
+
+1. Take the `auditId` and `belowFour` of the last `aggregate_report` in this conversation. The tools are the ones the
+   person named, else `belowFour`; at most 3. If `belowFour` is empty, say there is nothing to fix and stop.
+2. Call `prepare_fix` once with the `auditId` and those tools. It takes several minutes.
+3. On `error`, reply with it in one or two sentences and stop.
+4. When at least one result has `improved: true` and none has `worse: true`, call `open_fix_pr` right away with the
+   `auditId` and the `results` array exactly as `prepare_fix` returned it. The person approves or denies it in the
+   thread; nothing is created before that. Tell them to answer with a mention of the bot and `approve` or `deny`.
+5. Otherwise reply that the lab found no fix that improves the tools, one line per tool, and do not call
+   `open_fix_pr`.
+6. After `open_fix_pr` returns, reply in one line that the pull request is being opened and linked in this thread.

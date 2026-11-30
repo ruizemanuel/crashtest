@@ -1,37 +1,22 @@
 // The steps of the audit tools. A step runs at least once, so each one is safe to repeat: the lab has a deterministic
 // name, jobs start once, and files are whole-file writes. The modules that use Node APIs and the Sandbox SDK are
 // imported inside the steps, so a workflow body that imports this file loads none of them.
+import type { Failure, SavedPlan } from "./lab-access.ts";
+import type { FixResult } from "./fix.ts";
 import type { LabBox, LabSpec } from "./lab.ts";
 
-export type Failure = { ok: false; error: string };
-
-/** The plan saved in the lab after `plan_audit`, read by the later tools. */
-export interface SavedPlan {
-  tools: string[];
-  planned: string[];
-  skipped: { name: string; reason: string }[];
-  eve: string;
-  /** The full commit SHA of the clone. */
-  commit: string;
-}
-
-const AUDIT_ID = /^a[0-9a-f]{12}$/;
-
 async function labOf(auditId: string): Promise<{ box: LabBox; spec: LabSpec } | Failure> {
-  if (!AUDIT_ID.test(auditId)) return { ok: false, error: `"${auditId}" is not an audit id: use the auditId that plan_audit returned` };
-  const { labName } = await import("./lab.ts");
-  const { vercelLabClient } = await import("./vercel-lab.ts");
-  const box = await vercelLabClient().find(labName(auditId));
-  if (box === null) return { ok: false, error: `there is no lab for audit ${auditId}: run plan_audit first` };
-  const audit = await box.readText(".ct/audit.json");
-  if (audit === null) return { ok: false, error: `the lab of audit ${auditId} has no audit spec: run plan_audit again` };
-  return { box, spec: JSON.parse(audit) as LabSpec };
+  const { openLab } = await import("./lab-access.ts");
+  return openLab(auditId);
 }
 
 async function savedPlan(box: LabBox): Promise<SavedPlan | null> {
-  const text = await box.readText(".ct/plan.json");
-  return text === null ? null : (JSON.parse(text) as SavedPlan);
+  const access = await import("./lab-access.ts");
+  return access.savedPlan(box);
 }
+
+/** At most this many tools per fix request. */
+const MAX_FIX_TOOLS = 3;
 
 export async function beginAudit(o: {
   sessionId: string;
@@ -176,4 +161,76 @@ export async function stopLab(auditId: string): Promise<void> {
   const lab = await labOf(auditId);
   if ("ok" in lab) return;
   await lab.box.stop();
+}
+
+/** The tools a fix request may cover: 1 to 3 planned tools rated below 4 stars, and the fixer's message about them. */
+export async function fixTargets(auditId: string, tools: string[]): Promise<{ ok: true; tools: string[]; message: string } | Failure> {
+  "use step";
+  const lab = await labOf(auditId);
+  if ("ok" in lab) return lab;
+  if (tools.length === 0 || tools.length > MAX_FIX_TOOLS) return { ok: false, error: "a fix request covers 1 to 3 tools" };
+  const json = await lab.box.readText(`${lab.spec.appDir}/.crashtest/report.json`);
+  if (json === null) return { ok: false, error: `audit ${auditId} has no report yet: run aggregate_report first` };
+  const report = JSON.parse(json) as { tools: { tool: string; stars: number | null; summary: string; recommendation: string; identity: string[] }[] };
+  const picked: string[] = [];
+  const lines: string[] = [];
+  for (const tool of [...new Set(tools)]) {
+    const rating = report.tools.find((entry) => entry.tool === tool);
+    if (rating === undefined) return { ok: false, error: `${tool} is not in the report of audit ${auditId}` };
+    if (rating.stars === null || rating.stars >= 4) return { ok: false, error: `${tool} is rated ${rating.stars ?? "not evaluated"}; only tools below 4 stars get a fix` };
+    picked.push(tool);
+    lines.push(`- ${tool} (${rating.stars} of 5 stars): ${rating.summary} Recommendation: ${rating.recommendation} Default identity: ${rating.identity.join(", ") || "none"}.`);
+  }
+  const message = [
+    `Audit ${auditId}. Choose the business identity fields of each tool below, which repeat an external effect after a crash.`,
+    `Read each tool's source with read_source (auditId ${auditId}, path agent/tools/<tool>.ts, and the files it imports).`,
+    "",
+    ...lines,
+  ].join("\n");
+  return { ok: true, tools: picked, message };
+}
+
+/** Starts the engine's fix for one tool, with the identity fields the fixer chose, and applies the chosen patch. */
+export async function startFixJob(auditId: string, tool: string, identity: string[]): Promise<{ ok: true } | Failure> {
+  "use step";
+  const lab = await labOf(auditId);
+  if ("ok" in lab) return lab;
+  const { LabInputError, startCrashtestJob, validateTool } = await import("./lab.ts");
+  const { identityFields } = await import("./fix.ts");
+  try {
+    validateTool(tool);
+    identityFields(identity);
+  } catch (err) {
+    if (err instanceof LabInputError) return { ok: false, error: err.message };
+    throw err;
+  }
+  // The report was made at this commit on a clean clone, so the first fix reuses its ratings instead of a new lane.
+  const args = ["fix", "--tool", tool, "--identity", identity.join(","), "--apply", "--report", `${lab.spec.appDir}/.crashtest/report.json`];
+  await startCrashtestJob(lab.box, lab.spec, `fix-${tool}`, args);
+  return { ok: true };
+}
+
+/** Reads each tool's fix result and the files the applied patches changed, and saves them to `.ct/fix.json`. */
+export async function collectFix(auditId: string, tools: string[]): Promise<{ ok: true; auditId: string; results: FixResult[]; files: string[] } | Failure> {
+  "use step";
+  const lab = await labOf(auditId);
+  if ("ok" in lab) return lab;
+  const { jobStatus, shellQuote } = await import("./lab.ts");
+  const { fixNotes, fixResultOf } = await import("./fix.ts");
+  const results: FixResult[] = [];
+  const notes: string[] = [];
+  for (const tool of tools) {
+    const json = await lab.box.readText(`${lab.spec.appDir}/.crashtest/fix/${tool}.json`);
+    if (json === null) return { ok: false, error: `the fix of ${tool} wrote no result` };
+    results.push(fixResultOf(JSON.parse(json), tool));
+    notes.push(...fixNotes((await jobStatus(lab.box, `fix-${tool}`)).stdout ?? ""));
+  }
+  const dir = shellQuote(lab.spec.appDir);
+  const listed = await lab.box.run(`git diff --name-only -- ${dir} && git ls-files --others --exclude-standard -- ${dir}`);
+  if (listed.exitCode !== 0) return { ok: false, error: `could not list the changed files: ${listed.stderr.trim().slice(0, 300)}` };
+  const files = [...new Set(listed.stdout.split("\n").map((line) => line.trim()))]
+    .filter((path) => path !== "" && !path.split("/").includes(".crashtest") && !path.startsWith(".ct/"))
+    .sort();
+  await lab.box.writeText(".ct/fix.json", `${JSON.stringify({ results, files, notes }, null, 2)}\n`);
+  return { ok: true, auditId, results, files };
 }

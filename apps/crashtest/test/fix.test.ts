@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { LabInputError } from "../agent/lib/lab.ts";
+
+/** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
+function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | "ledger-guard" | null; afterStars?: number; afterCells?: string[] } = {}) {
+  const cells = (kinds: string[]) => ["post-effect-fast-stable", "post-effect-fast-fresh", "post-effect-slow", "post-settle"].map((cellId, i) => ({ cellId, kind: kinds[i] ?? "clean" }));
+  const before = { tool: "refund_payment", stars: over.beforeStars === undefined ? 1 : over.beforeStars, cells: cells(["dup", "dup", "dup", "dup"]) };
+  const candidate = (strategy: string) => ({
+    strategy,
+    applied: true,
+    after: { tool: "refund_payment", stars: over.afterStars ?? 5, cells: cells(over.afterCells ?? ["clean", "clean", "clean", "clean"]) },
+    files: [{ path: "agent/tools/refund_payment.ts", before: "a", after: "b" }],
+    runs: 6,
+    eveVersion: "1.5.0",
+  });
+  const chosen = over.chosen === undefined ? "upstream-key" : over.chosen;
+  return {
+    tool: "refund_payment",
+    identity: ["chargeId", "amount", "reason"],
+    before,
+    candidates: [candidate("upstream-key"), candidate("ledger-guard")],
+    chosen: chosen === null ? null : candidate(chosen),
+    patchPath: chosen === null ? null : ".crashtest/fix/refund_payment.patch",
+  };
+}
+
+const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0" };
+
+test("read_source refuses paths outside the app dir", () => {
+  for (const bad of ["../x", "/etc/passwd", "a/../../x", ".env.local", "agent/.env", "C:\\x", "\\\\server\\x", "", "a\\..\\b", "agent/../../x"]) {
+    assert.throws(() => sourcePathOf("examples/acme-support", bad), LabInputError, JSON.stringify(bad));
+  }
+  assert.equal(sourcePathOf("examples/acme-support", "agent/tools/refund_payment.ts"), "examples/acme-support/agent/tools/refund_payment.ts");
+  assert.equal(sourcePathOf(".", "agent/tools/refund_payment.ts"), "agent/tools/refund_payment.ts");
+  assert.equal(sourcePathOf(".", "./agent/lib/x.ts"), "agent/lib/x.ts");
+});
+
+test("fixResultOf reads before, after, strategy, improved and worse", () => {
+  assert.deepEqual(fixResultOf(outcome(), "refund_payment"), IMPROVED);
+  assert.deepEqual(fixResultOf(outcome({ chosen: null }), "refund_payment"), { tool: "refund_payment", before: 1, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null });
+  // A chosen candidate with fewer stars, or a cell that got worse than before, is worse.
+  assert.equal(fixResultOf(outcome({ beforeStars: 3, afterStars: 2 }), "refund_payment").worse, true);
+  assert.equal(fixResultOf(outcome({ beforeStars: 4, afterStars: 5, afterCells: ["clean", "invalid"] }), "refund_payment").worse, true);
+  assert.throws(() => fixResultOf(outcome(), "send_email"), /send_email/);
+  assert.throws(() => fixResultOf({ nope: true }, "refund_payment"), /refund_payment/);
+});
+
+test("open_fix_pr refuses when no tool improved", () => {
+  const none: FixResult = { ...IMPROVED, after: null, strategy: null, improved: false, runs: 0, eve: null };
+  assert.deepEqual(openFixGuard([IMPROVED], [IMPROVED]), { ok: true });
+  assert.equal(openFixGuard([none], [none]).ok, false);
+  assert.equal(openFixGuard([], []).ok, false);
+  const worse: FixResult = { ...IMPROVED, worse: true };
+  assert.equal(openFixGuard([IMPROVED, worse], [IMPROVED, worse]).ok, false, "any worse result refuses");
+});
+
+test("open_fix_pr refuses a summary that differs from the lab result", () => {
+  assert.equal(fixMatches([IMPROVED], [IMPROVED]), true);
+  assert.equal(fixMatches([{ ...IMPROVED, after: 4 }], [IMPROVED]), false, "a changed star");
+  assert.equal(fixMatches([{ ...IMPROVED, before: 2 }], [IMPROVED]), false, "a changed before star");
+  assert.equal(fixMatches([{ ...IMPROVED, strategy: "ledger-guard" }], [IMPROVED]), false, "a changed strategy");
+  assert.equal(fixMatches([IMPROVED, { ...IMPROVED, tool: "send_email" }], [{ ...IMPROVED, tool: "send_email" }, IMPROVED]), false, "another order");
+  assert.equal(fixMatches([IMPROVED], []), false);
+  const guard = openFixGuard([{ ...IMPROVED, after: 4 }], [IMPROVED]);
+  assert.equal(guard.ok, false);
+});
+
+test("fixNotes keeps the engine's trade-off, store and production lines", () => {
+  const stdout = [
+    "In lab: send_email ★★★☆☆ → ★★★★★ with ledger-guard (9 runs, eve 1.5.0). Patch: .crashtest/fix/send_email.patch",
+    "Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.",
+    "Store: the lab used the file store, which is for local runs only.",
+    "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST).",
+    "Applied: agent/tools/send_email.ts, agent/lib/crashtest-idempotency.ts",
+  ].join("\n");
+  assert.deepEqual(fixNotes(stdout), [
+    "Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.",
+    "Store: the lab used the file store, which is for local runs only.",
+    "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST).",
+  ]);
+});
+
+test("prBody has the marker, one line per tool, the lab line and no @", () => {
+  assert.equal(prBranch("a0123456789ab"), "crashtest/fix-a0123456789ab");
+  assert.equal(prTitle(["refund_payment", "send_email"]), "Crash-safety fix for `refund_payment`, `send_email`");
+  const body = prBody({
+    auditId: "a0123456789ab",
+    results: [IMPROVED, { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0" }],
+    notes: ["Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked."],
+    runs: 15,
+    eve: "1.5.0",
+    commit: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
+    approver: "ruizemanuel",
+  });
+  assert.ok(body.startsWith("<!-- crashtest:fix:a0123456789ab -->\n"));
+  assert.match(body, /^- `refund_payment`: ★☆☆☆☆ → ★★★★★ with upstream-key$/m);
+  assert.match(body, /^- `send_email`: ★★★☆☆ → ★★★★★ with ledger-guard$/m);
+  assert.match(body, /^- Trade-off: a second legitimate call/m);
+  assert.match(body, /^In lab: 15 runs, eve 1\.5\.0, commit c89a4ee\.$/m);
+  assert.match(body, /^Approved in the thread by ruizemanuel\.$/m);
+  assert.doesNotMatch(body, /@/);
+  assert.doesNotMatch(body, /#\d/);
+  assert.doesNotMatch(body, /\b(verified|safe)\b/i);
+});
+
+test("an existing branch and PR for the audit are reused, not created again", () => {
+  assert.deepEqual(prSteps({ ref: false, pr: null, commented: false }), ["create-tree", "create-commit", "create-ref", "create-pr", "comment"]);
+  assert.deepEqual(prSteps({ ref: true, pr: null, commented: false }), ["create-pr", "comment"]);
+  assert.deepEqual(prSteps({ ref: true, pr: "https://github.com/o/r/pull/9", commented: false }), ["comment"]);
+  assert.deepEqual(prSteps({ ref: true, pr: "https://github.com/o/r/pull/9", commented: true }), []);
+  const comment = prComment("a0123456789ab", "https://github.com/o/r/pull/9");
+  assert.ok(comment.startsWith("<!-- crashtest:pr:a0123456789ab -->\n"));
+  assert.match(comment, /https:\/\/github\.com\/o\/r\/pull\/9/);
+});
+
+test("isFixPrOutput recognizes open_fix_pr's output and identityFields rejects unsafe fields", () => {
+  const pr = {
+    auditId: "a0123456789ab",
+    repository: "ruizemanuel/crashtest",
+    base: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
+    branch: "crashtest/fix-a0123456789ab",
+    title: "Crash-safety fix for `refund_payment`",
+    body: "<!-- crashtest:fix:a0123456789ab -->",
+    files: [{ path: "examples/acme-support/agent/tools/refund_payment.ts", content: "export {}" }],
+  };
+  assert.equal(isFixPrOutput(pr), true);
+  assert.equal(isFixPrOutput({ ...pr, branch: "main" }), false, "only the audit's own branch");
+  assert.equal(isFixPrOutput({ ...pr, base: "main" }), false, "the base is a full commit");
+  assert.equal(isFixPrOutput({ ...pr, files: [] }), false);
+  assert.equal(isFixPrOutput({ ...pr, files: [{ path: "../x", content: "" }] }), false);
+  assert.equal(isFixPrOutput({ ...pr, files: [{ path: ".github/workflows/ci.yml", content: "" }] }), false, "never a workflow file");
+  assert.equal(isFixPrOutput({ error: "x" }), false);
+
+  assert.deepEqual(identityFields(["chargeId", "amount"]), ["chargeId", "amount"]);
+  for (const bad of [["a,b"], ["a b"], ["$(id)"], [""], []]) assert.throws(() => identityFields(bad), LabInputError, JSON.stringify(bad));
+});

@@ -1,0 +1,51 @@
+import { defineWorkflowTool } from "eve/tools";
+import { sleep } from "eve/workflow";
+import { z } from "zod";
+import { collectFix, fixTargets, jobState, startFixJob } from "../lib/lab-steps.ts";
+
+const IDENTITY = z.object({
+  tools: z.array(z.object({ tool: z.string(), identity: z.array(z.string()), rationale: z.string() })),
+});
+
+export default defineWorkflowTool({
+  description:
+    "Prepare a crash-safety fix in the audit's lab for up to 3 tools rated below 4 stars: the fixer picks each tool's " +
+    "identity fields, then Crashtest patches the tool and crashes it again. Returns each tool's stars before and after " +
+    "and the changed files. Takes several minutes. Opens no pull request.",
+  inputSchema: z.object({
+    auditId: z.string().describe("The auditId of the audit whose report rated these tools."),
+    tools: z.array(z.string()).describe("1 to 3 tools from the report's belowFour list."),
+  }),
+  async execute({ auditId, tools }, ctx) {
+    "use workflow";
+    const targets = await fixTargets(auditId, tools);
+    if (!targets.ok) return { error: targets.error };
+
+    const response = await ctx.agent("fixer").send(targets.message, { outputSchema: IDENTITY });
+    const answer = await response.result();
+    if (answer.status !== "completed" || answer.data === undefined) {
+      return { error: `the fixer did not choose the identity fields: ${answer.status === "failed" ? answer.error.message : answer.status}` };
+    }
+
+    for (const tool of targets.tools) {
+      const choice = answer.data.tools.find((entry) => entry.tool === tool);
+      if (choice === undefined) return { error: `the fixer chose no identity fields for ${tool}` };
+      const started = await startFixJob(auditId, tool, choice.identity);
+      if (!started.ok) return { error: started.error };
+      const job = `fix-${tool}`;
+      let fix = await jobState(auditId, job);
+      for (let i = 0; i < 90 && "state" in fix && fix.state === "running"; i += 1) {
+        await sleep("20s");
+        fix = await jobState(auditId, job);
+      }
+      if (!("state" in fix)) return { error: fix.error };
+      if (fix.state === "failed") return { error: `the fix of ${tool} failed: ${fix.error}` };
+      if (fix.state !== "done") return { error: `the fix of ${tool} did not finish in 30 minutes` };
+    }
+
+    const collected = await collectFix(auditId, targets.tools);
+    if (!collected.ok) return { error: collected.error };
+    const { ok: _ok, ...output } = collected;
+    return { ...output, identities: answer.data.tools };
+  },
+});

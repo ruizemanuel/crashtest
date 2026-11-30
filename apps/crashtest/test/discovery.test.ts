@@ -27,7 +27,7 @@ test("eve info lists exactly the audit tools and no default tools", { timeout: 1
   const info = JSON.parse(result.stdout.slice(start)) as { status: unknown; tools: unknown; skills: unknown; model: unknown; diagnostics?: unknown };
 
   assert.equal(info.status, "ready", JSON.stringify(info.diagnostics));
-  assert.deepEqual(names(info.tools), ["aggregate_report", "plan_audit", "run_lane"]);
+  assert.deepEqual(names(info.tools), ["aggregate_report", "open_fix_pr", "plan_audit", "prepare_fix", "run_lane"]);
   const skills = names(info.skills);
   assert.ok(skills.includes("audit-coordinator"), skills.join(", "));
   assert.ok(skills.includes("report-style"), skills.join(", "));
