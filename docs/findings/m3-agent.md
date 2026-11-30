@@ -108,10 +108,47 @@ On a new issue:
 
 - **The pull request holds the patch only:** the tool change and the generated idempotency helper.
 - **Its body** has the fix marker, the tool line and `In lab: 6 runs, eve 1.5.0, commit c89a4ee.`
-- **The approver line fell back to "the requester".** On GitHub the approval's responder carried no `subject`.
+- **The approver line fell back to "the requester".** `ctx.approval` was absent: eve 1.5.0 records a responder only
+  under an approval `response` policy, and its default rule admits the requester's typed answer without one. Fixed
+  before M4 (next section).
 - **The fix reused the report's ratings** (`crashtest fix --report`). The report was made at the same commit on a
   clean clone, so the fix ran only the candidates' lanes.
 - **The lab used 298.8 s of Active CPU:** 167.5 s for the audit and 131.4 s for the fix.
+
+## Before M4: the review fixes live, and the review minors
+
+**The review fixes held up on GitHub.** On a new issue, against the deployment at `345db81`:
+
+| Step | Wall time | Result |
+| --- | --- | --- |
+| `audit examples/acme-support refund_payment add_ticket_label` | 4 min 55 s | Same ratings as L6 (`refund_payment` ★☆☆☆☆, `add_ticket_label` ★★★★★), 16 runs |
+| `fix` | 2 min 27 s | The approval request listed both patch files: the tool and the generated idempotency helper |
+| `approve` | about 11 s | The pull request, opened by the App with base `main`: one commit whose parent is `345db81`, and only the two patch files |
+
+The lab used 422.8 s of Active CPU. The approver line still read "the requester" (fixed below). The pull request
+was closed unmerged and the lab deleted.
+
+**A repository that cannot be cloned** fails at `Sandbox.create` within about 1.6 s: HTTP 400 with
+`{ "error": { "code": "bad_request", "message": "git clone failed", "exitCode": 128 } }`, and no sandbox is left
+(probed with a repository that does not exist, which is what a private one looks like without credentials). The
+agent now says a clone failed only for that answer; any other Sandbox error is reported as it is.
+
+**The lab finds its clone from a tag.** A lab is created with the tag `clone: <repo>`, and every later step looks
+up `$HOME/<repo>` from it. The lab smoke (`add_ticket_label`, engine `9650948`) passed with the tag and with
+`bash --noprofile --norc`: setup 16.6 s, plan 19.1 s, lane 82.5 s, report 19.2 s, 100.2 s of Active CPU. After a stop,
+`Sandbox.get` returned the tag, and the lab was still `deny-all`. Node and pnpm are on the default `PATH` of the image,
+so the login shell was never needed. The engine's own report said `1 of 1 tools evaluated` for a plan of 6 tools,
+the case the agent's coverage line now counts.
+
+**Minors closed:**
+
+- The approver: the pull request names the responder's login, or the caller's, since only the requester can answer.
+- Coverage: the reply counts the evaluated tools against every planned tool (`1 of 2 planned tools evaluated`).
+- Markers count only in the bot's own comments, so a pasted marker cannot stop the report or the PR link.
+- Lab trust: the clone tag, shells without profiles, and `.ct/audit.json` validated again on every read.
+- Bounds: a ref cannot start with `-` or contain `..`; `open_fix_pr` takes whole star counts from 1 to 5.
+- Wording: a failed lane does not stop the audit and is named in the reply; a lab error says whether the clone
+  failed; the README no longer says "acknowledged".
 
 ## What M4 needs
 
@@ -122,5 +159,3 @@ On a new issue:
 - **`eve eval` suites** with tool stubs for the approval path: no pull request without `approve`, and no "verified"
   or "safe" in replies.
 - **`lsof` in the lab,** installed while the network is open, so the engine's port cleanup works there.
-- **The approver's login** for the pull request body. The responder has no `subject` on GitHub; its attributes may
-  carry the login.

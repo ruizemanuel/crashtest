@@ -15,12 +15,14 @@ Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new i
 
 | Comment | What happens |
 | --- | --- |
-| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a three-line summary. |
+| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a short summary. |
 | `@eve-crashtest fix [tools…]` | After an audit: prepares a fix for the tools rated below 4 stars (at most 3) and asks to open a pull request. |
 | `@eve-crashtest approve` / `deny` | Answers the pull-request request. Only the person who asked for the fix can answer it. |
 
 Results describe the lab run only: the agent states them as `In lab: <runs> runs, eve <version>, commit <sha>`,
-and replies in the language of the comment.
+and replies in the language of the comment. Its rating line counts the evaluated tools against every tool the plan
+found (`Agent rating: 1/5 (1 of 2 planned tools evaluated)`), so a lane that failed, or a tool left out of the
+request, is visible in the summary. A failed lane does not stop the audit; the summary names it.
 
 An audit of two tools takes about four minutes; a fix of one tool about two and a half. Comments sent while a turn is
 running wait for it instead of interrupting it.
@@ -42,7 +44,7 @@ Target code never runs in the agent's runtime or in eve's session sandbox, whose
 credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox), named `ct-<auditId>`:
 
 1. It clones the public repository over HTTPS with no credentials, and no secret or environment variable is passed
-   into it.
+   into it. A repository it cannot clone (private or missing) is reported as such.
 2. While it installs the repository's dependencies (by its root lockfile: pnpm, npm, yarn or bun) and the engine
    (a fixed commit of this repository), its network allows only `registry.npmjs.org`, `github.com`,
    `codeload.github.com` and `objects.githubusercontent.com`.
@@ -53,6 +55,9 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
    jobs never run at the same time; a job that a lab restart killed is reported as failed instead of waited on.
 5. After the report, and after any failure, the lab is stopped, keeping its files for a fix; a fix runs
    `crashtest fix --apply` in the same lab and re-runs the lanes on the patched copy.
+6. Target code can write any file in the lab, so the agent trusts none of them to find its way: the clone's directory
+   comes from a sandbox tag the agent sets at creation, commands run through `bash --noprofile --norc`, and the
+   audit spec saved in the lab is validated again every time it is read.
 
 The fix's identity fields (the input fields that identify one business operation) are chosen by the `fixer`
 subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request
@@ -60,7 +65,7 @@ commits only the files the engine's patches wrote, and the approval request list
 channel through the REST API, with the App's installation token, only when the audited commit is on the default
 branch, and once per audit: the branch is
 `crashtest/fix-<auditId>`, and the report comment, the pull request and its link comment carry markers that are
-looked for before anything is written again.
+looked for, in the bot's own comments only, before anything is written again.
 
 ## Environment
 
