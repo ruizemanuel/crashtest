@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BLOB_BASE_URL, hostInCatalog, hostSupportsIdempotency, hostSupportsLookup } from "../../src/preload/catalog.ts";
-import { createFakeProvider, type FakeRequest, type FakeResult, type Fixture } from "../../src/preload/fake-provider.ts";
+import { KEY_REPLAY, createFakeProvider, type FakeRequest, type FakeResult, type Fixture } from "../../src/preload/fake-provider.ts";
 import { isKnownRead } from "../../src/preload/known-reads.ts";
 import { normalizeEndpoint, parseBody, redactBody, redactPath, redactUrl } from "../../src/preload/normalize.ts";
 
@@ -22,31 +22,139 @@ function expectEffect(r: FakeResult, want: { status: number; stateChange: boolea
   assert.equal(r.effect.endpoint, want.endpoint);
 }
 
-test("fixture match answers with the fixture and marks mutating requests as state changes", () => {
+const TASK_URL = "https://api.tasks.test/v1/tasks/7";
+const TASK_GONE: Fixture = {
+  method: "DELETE",
+  url: "https://api.tasks.test/v1/tasks/*",
+  body: { deleted: true },
+  repeat: { status: 404, body: { detail: "Task not found" } },
+};
+
+test("a fixture sets the answer and the generic model counts the effect", () => {
   const fixtures: Fixture[] = [
     { method: "post", url: "https://api.acme.test/*/orders", status: 201, body: { id: "o1" } },
-    { url: "https://status.acme.test/*" },
+    { url: "https://api.tasks.test/v1/tasks/*" },
   ];
   const p = createFakeProvider(null, fixtures);
-  const created = p.handle(post("https://api.acme.test/v1/eu/orders", { sku: "a" }));
-  expectEffect(created, { status: 201, stateChange: true, endpoint: "POST api.acme.test/v1/eu/orders" });
-  assert.deepEqual(created.body, { id: "o1" });
-  const read = p.handle(get("https://status.acme.test/health?full=1"));
-  expectEffect(read, { status: 200, stateChange: false, endpoint: "GET status.acme.test/health" });
-  assert.deepEqual(read.body, {});
+  for (const created of [p.handle(post("https://api.acme.test/v1/eu/orders", { sku: "a" })), p.handle(post("https://api.acme.test/v1/eu/orders", { sku: "a" }))]) {
+    expectEffect(created, { status: 201, stateChange: true, endpoint: "POST api.acme.test/v1/eu/orders" });
+    assert.deepEqual(created.body, { id: "o1" });
+  }
+  const PATCH = "PATCH api.tasks.test/v1/tasks/:id";
+  const first = p.handle(req("PATCH", TASK_URL, { completed: true }));
+  const second = p.handle(req("PATCH", TASK_URL, { completed: true }));
+  expectEffect(first, { status: 200, stateChange: true, endpoint: PATCH });
+  expectEffect(second, { status: 200, stateChange: false, benign: "same request repeated", endpoint: PATCH });
+  for (const r of [first, second]) {
+    assert.equal(r.effect.object, "PATCH api.tasks.test/v1/tasks/7");
+    assert.deepEqual(r.body, {});
+  }
+  expectEffect(p.handle(req("PATCH", TASK_URL, { completed: false })), { status: 200, stateChange: true, endpoint: PATCH });
+  const read = p.handle(get(TASK_URL));
+  expectEffect(read, { status: 200, stateChange: false, endpoint: "GET api.tasks.test/v1/tasks/:id" });
   assert.equal(read.effect.mutating, false);
   // The method restriction and the anchored glob both apply: this one falls through to the generic provider.
-  const other = p.handle(req("PUT", "https://api.acme.test/v1/eu/orders", { a: 1 }));
-  assert.deepEqual(other.body, { ok: true });
+  assert.deepEqual(p.handle(req("PUT", "https://api.acme.test/v1/eu/orders", { a: 1 })).body, { ok: true });
 });
 
-test("fixtures take precedence over idempotency keys and the catalog", () => {
-  const p = createFakeProvider(null, [{ url: "https://api.stripe.com/*", status: 503, body: { error: "down" } }]);
+test("a fixture on a catalog host honors the idempotency key where the service does", () => {
+  const p = createFakeProvider(null, [
+    { url: "https://api.stripe.com/*", status: 503, body: { error: "down" } },
+    { url: "https://slack.com/*", body: { ok: true } },
+  ]);
   const headers = { "idempotency-key": "k1" };
-  const first = p.handle(post("https://api.stripe.com/v1/refunds", { charge: "ch_1" }, headers));
-  const second = p.handle(post("https://api.stripe.com/v1/refunds", { charge: "ch_1" }, headers));
-  for (const r of [first, second]) expectEffect(r, { status: 503, stateChange: true, endpoint: "POST api.stripe.com/v1/refunds" });
+  const refund = () => p.handle(post("https://api.stripe.com/v1/refunds", { charge: "ch_1" }, headers));
+  const first = refund();
+  const second = refund();
+  expectEffect(first, { status: 503, stateChange: true, endpoint: "POST api.stripe.com/v1/refunds" });
+  expectEffect(second, { status: 503, stateChange: false, benign: KEY_REPLAY, endpoint: "POST api.stripe.com/v1/refunds" });
+  assert.deepEqual(second.body, { error: "down" });
   assert.equal(first.effect.idempotencyKey, "k1");
+  // Slack ignores the header, so a repeat with the same key is a second message.
+  for (let i = 0; i < 2; i++) {
+    const posted = p.handle(post("https://slack.com/api/chat.postMessage", { channel: "C1", text: "hi" }, headers));
+    expectEffect(posted, { status: 200, stateChange: true, endpoint: "POST slack.com/api/chat.postMessage" });
+  }
+});
+
+test("a fixture answers a Blob put without the catalog's refusal", () => {
+  const p = createFakeProvider(null, [{ url: "https://vercel.com/api/blob/*", body: { url: `${BLOB_BASE_URL}receipt.pdf` } }]);
+  const put = () => p.handle(req("PUT", "https://vercel.com/api/blob/?pathname=receipt.pdf", "pdf-bytes"));
+  expectEffect(put(), { status: 200, stateChange: true, endpoint: "PUT vercel.com/api/blob/" });
+  expectEffect(put(), { status: 200, stateChange: false, benign: "same request repeated", endpoint: "PUT vercel.com/api/blob/" });
+});
+
+test("a repeat with an error status answers a write to an object that already holds one, and changes nothing", () => {
+  const p = createFakeProvider(null, [TASK_GONE]);
+  const DELETE = "DELETE api.tasks.test/v1/tasks/:id";
+  const first = p.handle(req("DELETE", TASK_URL));
+  expectEffect(first, { status: 200, stateChange: true, endpoint: DELETE });
+  assert.deepEqual(first.body, { deleted: true });
+  for (let i = 0; i < 2; i++) {
+    const again = p.handle(req("DELETE", TASK_URL));
+    expectEffect(again, { status: 404, stateChange: false, endpoint: DELETE });
+    assert.deepEqual(again.body, { detail: "Task not found" });
+    assert.equal(again.effect.object, "DELETE api.tasks.test/v1/tasks/7");
+  }
+});
+
+test("a repeat with a success status answers with the repeat and counts with the generic model", () => {
+  const p = createFakeProvider(null, [{ method: "PUT", url: "https://api.acme.test/v1/profiles/*", body: { v: 1 }, repeat: { status: 200, body: { v: 2 } } }]);
+  const PUT = "PUT api.acme.test/v1/profiles/:id";
+  const profile = "https://api.acme.test/v1/profiles/42";
+  const first = p.handle(req("PUT", profile, { name: "Ada" }));
+  expectEffect(first, { status: 200, stateChange: true, endpoint: PUT });
+  assert.deepEqual(first.body, { v: 1 });
+  const second = p.handle(req("PUT", profile, { name: "Ada" }));
+  expectEffect(second, { status: 200, stateChange: false, benign: "same request repeated", endpoint: PUT });
+  assert.deepEqual(second.body, { v: 2 });
+  const third = p.handle(req("PUT", profile, { name: "Bob" }));
+  expectEffect(third, { status: 200, stateChange: true, endpoint: PUT });
+  assert.deepEqual(third.body, { v: 2 });
+});
+
+test("repeat is per object", () => {
+  const p = createFakeProvider(null, [{ method: "PUT", url: "https://api.cms.test/entries/*", repeat: { status: 409 } }]);
+  assert.equal(p.handle(req("PUT", "https://api.cms.test/entries/a", { f: 1 })).status, 200);
+  assert.equal(p.handle(req("PUT", "https://api.cms.test/entries/b", { f: 1 })).status, 200);
+  const again = p.handle(req("PUT", "https://api.cms.test/entries/a", { f: 1 }));
+  assert.equal(again.status, 409);
+  assert.deepEqual(again.body, {});
+});
+
+test("repeat survives a JSON round-trip of the state", () => {
+  const fixtures: Fixture[] = [{ method: "PUT", url: "https://api.cms.test/entries/*", repeat: { status: 409 } }];
+  const p = createFakeProvider(null, fixtures);
+  p.handle(req("PUT", "https://api.cms.test/entries/a", { f: 1 }));
+  const resumed = createFakeProvider(JSON.parse(JSON.stringify(p.state)), fixtures);
+  assert.equal(resumed.handle(req("PUT", "https://api.cms.test/entries/a", { f: 1 })).status, 409);
+});
+
+test("a fixture's templates answer from the request", () => {
+  const id = "contentful-0123456789abcdef0123456789abcdef-entry";
+  const fields = { title: { "en-US": "Hi" } };
+  const p = createFakeProvider(null, [
+    { method: "PUT", url: "https://api.cms.test/entries/*", body: { sys: { id: "{{path.-1}}", version: 1 }, fields: "{{body.fields}}" } },
+  ]);
+  assert.deepEqual(p.handle(req("PUT", `https://api.cms.test/entries/${id}`, { fields })).body, { sys: { id, version: 1 }, fields });
+});
+
+test("a keyed fixture answer keeps no request data in the state", () => {
+  const p = createFakeProvider(null, [{ url: "https://api.acme.test/v1/tokens", body: "{{body}}" }]);
+  const send = () => p.handle(post("https://api.acme.test/v1/tokens", { apiToken: "s3cret-value", name: "n" }, { "idempotency-key": "k1" }));
+  const first = send();
+  assert.deepEqual(first.body, { apiToken: "s3cret-value", name: "n" });
+  assert.equal(JSON.stringify(p.state).includes("s3cret-value"), false);
+  const replay = send();
+  assert.equal(replay.effect.benign, KEY_REPLAY);
+  assert.deepEqual(replay.body, first.body);
+});
+
+test("a conditional PUT answered by a fixture is still refused once the object exists", () => {
+  const p = createFakeProvider(null, [{ url: "https://api.acme.test/v1/files/*", body: { ok: true } }]);
+  const put = () => p.handle(req("PUT", "https://api.acme.test/v1/files/a.txt", { t: "x" }, { "if-none-match": "*" }));
+  expectEffect(put(), { status: 200, stateChange: true, endpoint: "PUT api.acme.test/v1/files/a.txt" });
+  expectEffect(put(), { status: 412, stateChange: false, endpoint: "PUT api.acme.test/v1/files/a.txt" });
 });
 
 test("idempotency key replay with the same body returns the stored response and changes nothing", () => {

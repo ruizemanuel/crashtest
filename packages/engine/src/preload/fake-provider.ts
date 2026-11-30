@@ -2,6 +2,7 @@
 // models just enough provider state to tell a real duplicate effect (two refunds) from a benign repeat
 // (re-adding a label that exists). Pure and JSON-serializable: the preload keeps the state across a crash.
 import { append, handleCatalog, honorsIdempotencyKey, idempotencyConflict, nextId, own, type CatalogRequest, type Outcome } from "./catalog.ts";
+import { resolveTemplate, type TemplateRequest } from "./fixture-template.ts";
 import { answerKnownRead, isKnownRead } from "./known-reads.ts";
 import { bodyHash, normalizeEndpoint, parseBody, redactBody, redactPath, redactUrl, sha256 } from "./normalize.ts";
 
@@ -19,8 +20,9 @@ export interface FakeEffect {
   benign?: string;
   endpoint: string;
   /**
-   * The object the write targets, as the provider identifies it: for a generic PUT, PATCH or DELETE, the method and
-   * the redacted `<host><path>` without the query. Detection treats two writes to one object as a possible repeat.
+   * The object the write targets, as the provider identifies it: for a generic PUT, PATCH or DELETE (a fixture's
+   * answer included), the method and the redacted `<host><path>` without the query. Detection treats two writes to
+   * one object as a possible repeat.
    */
   object?: string;
   idempotencyKey?: string;
@@ -52,7 +54,13 @@ export interface Fixture {
 export interface IdempotencyRecord {
   bodyHash: string;
   status: number;
+  /** Null when `fixture` is set. */
   body: unknown;
+  /**
+   * The fixture whose answer (or `repeat` answer) the first request got. A replay resolves that answer again against
+   * its own request, so a template's echo of the request never lands in the persisted state.
+   */
+  fixture?: { index: number; repeat: boolean };
 }
 
 /** One Vercel Blob object as the fake provider saw it written or deleted. */
@@ -89,6 +97,8 @@ export interface FakeProvider {
 }
 
 const NON_MUTATING = new Set(["GET", "HEAD", "OPTIONS"]);
+/** The methods a fixture's `repeat` answers: the writes that name an object. */
+const REPEATABLE = new Set(["PUT", "PATCH", "DELETE"]);
 const JSON_HEADERS = { "content-type": "application/json" };
 
 /** The benign label of a repeat that an idempotency key deduplicated. */
@@ -122,10 +132,43 @@ function settledBy(effect: FakeEffect, outcome: Outcome): FakeEffect {
 
 export function createFakeProvider(state: ProviderState | null, fixtures: Fixture[] = []): FakeProvider {
   const store = state ?? emptyState();
-  const compiled = fixtures.map((fixture) => ({ fixture, pattern: globToRegExp(fixture.url) }));
+  const compiled = fixtures.map((fixture, index) => ({ fixture, index, pattern: globToRegExp(fixture.url) }));
 
   function respond(status: number, body: unknown, effect: FakeEffect): FakeResult {
     return { status, headers: { ...JSON_HEADERS }, body, effect };
+  }
+
+  /** The fixture's answer, or its `repeat` answer, with the template tokens resolved against the request. */
+  function fixtureAnswer(fixture: Fixture, repeat: boolean, template: TemplateRequest): { status: number; body: unknown } {
+    const status = fixture.status ?? 200;
+    const body = fixture.body ?? {};
+    const chosen = repeat && fixture.repeat !== undefined ? { status: fixture.repeat.status ?? status, body: fixture.repeat.body ?? body } : { status, body };
+    return { status: chosen.status, body: resolveTemplate(chosen.body, template) };
+  }
+
+  /**
+   * A request a fixture answers. The fixture sets the answer; the effect of a write is counted as at a host outside
+   * the catalog (`generic`), so a fixture never makes a repeat a duplicate that would not be one without it. `repeat`
+   * answers a PUT, PATCH or DELETE whose object already holds a write in this run, and a status of 400 or more there
+   * refuses the write. `answered` names the fixture answer a keyed replay resolves again; it is absent when the answer
+   * is not the fixture's (the conditional PUT that the generic model refuses).
+   */
+  function fixtureOutcome(
+    req: CatalogRequest,
+    fixture: Fixture,
+    index: number,
+    mutating: boolean,
+    template: TemplateRequest,
+  ): { outcome: Outcome; answered?: { index: number; repeat: boolean } } {
+    if (!mutating) return { outcome: { ...fixtureAnswer(fixture, false, template), stateChange: false }, answered: { index, repeat: false } };
+    const slot = `${req.method} ${req.key}`;
+    const repeat = fixture.repeat !== undefined && REPEATABLE.has(req.method) && own(store.putHashes, slot) !== undefined;
+    const answer = fixtureAnswer(fixture, repeat, template);
+    if (repeat && answer.status >= 400) return { outcome: { ...answer, stateChange: false, object: slot }, answered: { index, repeat } };
+    const counted = generic(req);
+    // The generic model leaves a write unapplied only when the protocol refuses it (a conditional PUT): keep that answer.
+    if (!counted.stateChange && counted.benign === undefined) return { outcome: counted };
+    return { outcome: { ...counted, ...answer }, answered: { index, repeat } };
   }
 
   function generic(req: CatalogRequest): Outcome {
@@ -167,7 +210,6 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
     };
 
     const matched = compiled.find(({ fixture, pattern }) => (fixture.method === undefined || fixture.method.toUpperCase() === method) && pattern.test(req.url));
-    if (matched) return respond(matched.fixture.status ?? 200, matched.fixture.body ?? {}, { ...effect, stateChange: mutating });
 
     if (url === null) return respond(400, { error: "invalid_url" }, effect);
     // Every state key derives from the redacted path: the state is persisted and a URL path can carry a secret.
@@ -183,9 +225,24 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
       bodyBytes: Buffer.byteLength(req.bodyText, "utf8"),
       redactedBody: effect.body,
     };
+    // The parsed, unredacted body: what a fixture's tokens echo back to the tool.
+    const template: TemplateRequest = { path: url.pathname, body };
+    const answered: { by?: { index: number; repeat: boolean } } = {};
     const answer = (): FakeResult => {
-      const outcome = knownRead ? answerKnownRead(request, store) : (handleCatalog(request, store) ?? generic(request));
+      let outcome: Outcome;
+      if (matched) {
+        const result = fixtureOutcome(request, matched.fixture, matched.index, mutating, template);
+        outcome = result.outcome;
+        if (result.answered !== undefined) answered.by = result.answered;
+      } else {
+        outcome = knownRead ? answerKnownRead(request, store) : (handleCatalog(request, store) ?? generic(request));
+      }
       return respond(outcome.status, outcome.body, settledBy(effect, outcome));
+    };
+    /** The stored answer of a keyed replay: a fixture's is resolved again against this request. */
+    const replayed = (record: IdempotencyRecord): unknown => {
+      const fixture = record.fixture === undefined ? undefined : fixtures[record.fixture.index];
+      return fixture === undefined || record.fixture === undefined ? record.body : fixtureAnswer(fixture, record.fixture.repeat, template).body;
     };
     // A key counts only where the real service honors it. Slack, GitHub and Vercel Blob ignore the header, so a repeat
     // there is a real second effect; a host outside the catalog is assumed to honor it (detection names those hosts).
@@ -197,10 +254,13 @@ export function createFakeProvider(state: ProviderState | null, fixtures: Fixtur
     const previous = own(store.idempotency, slot);
     if (previous === undefined) {
       const result = answer();
-      store.idempotency[slot] = { bodyHash: hash, status: result.status, body: result.body };
+      store.idempotency[slot] =
+        answered.by === undefined
+          ? { bodyHash: hash, status: result.status, body: result.body }
+          : { bodyHash: hash, status: result.status, body: null, fixture: answered.by };
       return result;
     }
-    if (previous.bodyHash === hash) return respond(previous.status, previous.body, { ...effect, benign: KEY_REPLAY });
+    if (previous.bodyHash === hash) return respond(previous.status, replayed(previous), { ...effect, benign: KEY_REPLAY });
     const conflict = idempotencyConflict(url.hostname);
     return respond(conflict.status, conflict.body, { ...effect, benign: "idempotency key reused with different body" });
   }

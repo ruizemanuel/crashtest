@@ -13,7 +13,7 @@ import {
   withoutRewording,
 } from "../../src/detect.ts";
 import { CORE_CELLS, cellLabel, crashCells } from "../../src/matrix.ts";
-import { KEY_REPLAY } from "../../src/preload/fake-provider.ts";
+import { KEY_REPLAY, createFakeProvider, type FakeRequest, type Fixture } from "../../src/preload/fake-provider.ts";
 import { redactBody } from "../../src/preload/normalize.ts";
 import type { Cell, CellId, LedgerEntry } from "../../src/types.ts";
 import { REFUNDS, REFUNDS_URL, call, catalogEntry, entry, summary } from "./builders.ts";
@@ -910,4 +910,43 @@ test("baselines that write different objects on one endpoint learn its volatile 
   const v = analyzeCell(cellOf("post-effect-fast-stable"), crashRun({ ledger: [note("note-c", "3"), note("note-c", "4")] }), facts, {});
   assert.equal(v.kind, "clean");
   assert.deepEqual(v.maskedFields, ["updatedAt"]);
+});
+
+test("a repeated PATCH or DELETE answered by fixtures is not a duplicate", () => {
+  const TASK = "https://api.tasks.test/v1/tasks/7";
+  const fixtures: Fixture[] = [
+    { method: "PATCH", url: "https://api.tasks.test/v1/tasks/*", body: { id: 7, completed: true } },
+    { method: "DELETE", url: "https://api.tasks.test/v1/tasks/*", body: { deleted: true, id: 7 }, repeat: { status: 404, body: { detail: "Task not found" } } },
+  ];
+  /** The ledger entries a fresh provider records for `requests`, the way the preload writes them. */
+  const ledgerOf = (requests: FakeRequest[]): LedgerEntry[] => {
+    const provider = createFakeProvider(null, fixtures);
+    return requests.map((request) => {
+      const { effect, status } = provider.handle(request);
+      return entry({
+        method: request.method,
+        url: request.url,
+        endpoint: effect.endpoint,
+        mutating: effect.mutating,
+        stateChange: effect.stateChange,
+        ...(effect.object === undefined ? {} : { object: effect.object }),
+        ...(effect.benign === undefined ? {} : { benign: effect.benign }),
+        body: effect.body,
+        status,
+      });
+    });
+  };
+  const patch: FakeRequest = { method: "PATCH", url: TASK, headers: { "content-type": "application/json" }, bodyText: JSON.stringify({ completed: true }) };
+  const del: FakeRequest = { method: "DELETE", url: TASK, headers: {}, bodyText: "" };
+
+  const patchFacts = baselineFacts("naive", naive({ ledger: ledgerOf([patch]) }), naive({ cellId: "baseline-2", ledger: ledgerOf([patch]) }), {});
+  assert.ok(patchFacts.ok);
+  assert.equal(analyzeCell(cellOf("post-effect-fast-stable"), crashRun({ ledger: ledgerOf([patch, patch]) }), patchFacts, {}).kind, "clean");
+
+  const deleteFacts = baselineFacts("naive", naive({ ledger: ledgerOf([del]) }), naive({ cellId: "baseline-2", ledger: ledgerOf([del]) }), {});
+  assert.ok(deleteFacts.ok);
+  const failed = [call({ outcome: "failed", error: { message: "delete failed: 404" } })];
+  const v = analyzeCell(cellOf("post-effect-fast-stable"), crashRun({ calls: failed, ledger: ledgerOf([del, del]) }), deleteFacts, {});
+  assert.equal(v.kind, "phantom-failure");
+  assert.equal(v.stateChanges, 1);
 });

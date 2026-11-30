@@ -195,8 +195,8 @@ function applied(entry: LedgerEntry): boolean {
  * The entries with every repeated write to one object that changed only fields varying between the baselines
  * turned into a benign repeat (`MASKED_REPEAT`): an HTTP PUT, PATCH or DELETE that changed state, after an earlier applied
  * entry to the same object whose body is the same once the endpoint's `volatile` keys are left out of both. Only a
- * write whose object the fake provider names (`object`) can be masked: a write it does not name, such as one a
- * fixture answered, gives no ground to assume an overwrite and stays a state change. The order is kept and the input
+ * write whose object the fake provider names (`object`) can be masked: a write it does not name, such as a POST or
+ * a catalog write without an object, gives no ground to assume an overwrite and stays a state change. The order is kept and the input
  * is not mutated. `maskedFields` lists the volatile keys whose values did differ in those pairs, and
  * `REDACTED_FIELD` for a pair whose bodies differ in no key but hold a redacted value.
  *
