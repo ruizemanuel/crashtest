@@ -205,6 +205,22 @@ export function prBody(o: { auditId: string; results: FixResult[]; notes: string
   return lines.join("\n");
 }
 
+/** An identity as eve passes it to a tool: the GitHub channel puts the login in `subject` and `attributes.user_login`. */
+export type Identity = { attributes?: Readonly<Record<string, unknown>>; subject?: string };
+
+/**
+ * Who approved the fix PR. eve 1.5.0 sets `ctx.approval` only under an approval `response` policy; with the default
+ * rule only the requester may answer, so the approver is the turn's caller. The first non-empty login wins.
+ */
+export function approverOf(approval: { responder: Identity } | undefined, caller: Identity | null | undefined): string {
+  for (const who of [approval?.responder, caller]) {
+    for (const value of [who?.attributes?.user_login, who?.subject]) {
+      if (typeof value === "string" && value !== "") return value;
+    }
+  }
+  return "the requester";
+}
+
 /** The comment that links the PR in the thread, posted once per audit. */
 export function prComment(auditId: string, url: string): string {
   return `<!-- crashtest:pr:${auditId} -->\nThe fix pull request: ${url}`;

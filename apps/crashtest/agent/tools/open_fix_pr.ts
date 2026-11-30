@@ -43,7 +43,7 @@ export default defineTool({
   },
   async execute({ auditId, results, files: named }, ctx) {
     const { openLab, savedPlan } = await import("../lib/lab-access.ts");
-    const { openFixGuard, prBody, prBranch, prTitle } = await import("../lib/fix.ts");
+    const { approverOf, openFixGuard, prBody, prBranch, prTitle } = await import("../lib/fix.ts");
     const lab = await openLab(auditId);
     if ("ok" in lab) return { error: lab.error };
     // Reading the lab resumed it; every exit stops it again.
@@ -78,7 +78,7 @@ export default defineTool({
         runs: fix.results.reduce((sum, result) => sum + result.runs, 0),
         eve: improved.find((result) => result.eve !== null)?.eve ?? plan.eve,
         commit: plan.commit,
-        approver: ctx.approval?.responder.subject ?? "the requester",
+        approver: approverOf(ctx.approval, ctx.session.auth.current),
       }),
       files,
     };

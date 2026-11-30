@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { baseIsOnDefault, fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { approverOf, baseIsOnDefault, fixMatches, fixNotes, fixResultOf, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
@@ -171,4 +171,13 @@ test("isFixPrOutput recognizes open_fix_pr's output and identityFields rejects u
 
   assert.deepEqual(identityFields(["chargeId", "amount"]), ["chargeId", "amount"]);
   for (const bad of [["a,b"], ["a b"], ["$(id)"], [""], []]) assert.throws(() => identityFields(bad), LabInputError, JSON.stringify(bad));
+});
+
+test("the approver is the responder's login, else the caller's, since eve lets only the requester answer", () => {
+  assert.equal(approverOf({ responder: { attributes: { user_login: "octo" }, subject: "x" } }, undefined), "octo");
+  assert.equal(approverOf({ responder: { attributes: {}, subject: "sub" } }, undefined), "sub");
+  assert.equal(approverOf(undefined, { attributes: { user_login: "ruizemanuel" }, subject: "ruizemanuel" }), "ruizemanuel");
+  assert.equal(approverOf(undefined, { attributes: { user_login: ["a"] }, subject: "s" }), "s");
+  assert.equal(approverOf(undefined, { attributes: { user_login: "" } }), "the requester");
+  assert.equal(approverOf(undefined, null), "the requester");
 });
