@@ -353,7 +353,8 @@ the earlier write: it is benign too, and the summary says that the write differe
 
 A fixture sets only the answer. A write that a fixture answers counts as one to a host outside the catalog, whatever
 its host: every POST is a state change, a PUT, PATCH or DELETE names its object as above, and an `Idempotency-Key` is
-honored where the real service honors it. A fixture's `repeat` answers a PUT, PATCH or DELETE whose object already
+honored where the real service honors it. On a catalog host the object also includes the query (redacted), because
+those services can name an object there (Vercel Blob's `?pathname=`). A fixture's `repeat` answers a PUT, PATCH or DELETE whose object already
 holds a write in the run; when its status is 400 or more, the write is refused and changes nothing, so a tool that
 reports that error after the first write happened gets 4 stars (a phantom failure).
 
@@ -464,8 +465,8 @@ silently weaken the test.
 | `tools.exclude` | `string[]` | Tools that are not run. `plan` lists them as skipped; the report leaves them out entirely (they do not count in "N of M tools evaluated"). |
 | `auth`, `scenarios.<tool>.auth` | `{ "authenticator": string, "principalId": string, "principalType": string, "attributes"?: { "<name>": string \| string[] }, "issuer"?: string, "subject"?: string }` | The caller identity the lab session gets, as a tool reads it from `ctx.session.auth.current`, for tools that check who is calling (a Slack team, a GitHub installation). Copy the shape of the identity that the tool's channel produces: the example has the shape of the identity eve's Slack channel gives a message from a person (`issuer` `slack:<team>`, `principalId` `slack:<team>:<user>`, the user in `attributes.user_id`). A tool that returns its refusal instead of throwing it shows up as not evaluated: the baseline failed, and the reason quotes the refusal. `scenarios.<tool>.auth` applies to that tool and wins over the top-level `auth`. The first three fields must be non-empty; `attributes` defaults to `{}`. Without either key, the session gets eve's local development caller. Whatever the identity, the lab channel accepts only local callers. |
 
-A service that creates an entry under an id the client chooses, checks that the answer names it, and refuses a
-second create of the same id until the client sends the entry's version:
+A service that creates an entry under an id the client chooses, where the client checks that the answer names the
+entry, and the service refuses a second PUT to the same id:
 
 ```json
 {
@@ -517,6 +518,10 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   field (a title, a subject) counts as an overwrite, although the service would hold two records.
 - Hosts outside the fake provider's catalog get a generic success answer; a tool that needs a specific response
   needs a fixture.
+- `repeat` answers every later write of that method to the object, whatever its headers: a service that accepts the
+  write when it carries a version or an `If-Match` header would show the tool a success where the lab shows a refusal.
+- For a host outside the catalog, the object of a PUT, PATCH or DELETE is its path without the query, so two writes
+  with the same body to paths that differ only in the query count as one object.
 - Without `repeat`, a fixture gives a repeated write the same answer as the first one. A service that refuses the
   repeat (a version conflict, a 404 for an object already deleted) would show the tool a different result, and the
   tool could rate lower than the lab shows: give such a fixture the service's `repeat` answer.
