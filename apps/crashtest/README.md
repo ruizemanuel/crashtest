@@ -22,7 +22,8 @@ Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new i
 Results describe the lab run only: the agent states them as `In lab: <runs> runs, eve <version>, commit <sha>`,
 and replies in the language of the comment. Its rating line counts the evaluated tools against every tool the plan
 found (`Agent rating: 1/5 (1 of 2 planned tools evaluated)`), so a lane that failed, or a tool left out of the
-request, is visible in the summary. A failed lane does not stop the audit; the summary names it.
+request, is visible in the summary; the report comment then carries the same coverage under its agent rating. A
+failed lane does not stop the audit; the summary names it.
 
 An audit of two tools takes about four minutes; a fix of one tool about two and a half. Comments sent while a turn is
 running wait for it instead of interrupting it.

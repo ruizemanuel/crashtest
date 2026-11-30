@@ -143,7 +143,8 @@ the case the agent's coverage line now counts.
 **Minors closed:**
 
 - The approver: the pull request names the responder's login, or the caller's, since only the requester can answer.
-- Coverage: the reply counts the evaluated tools against every planned tool (`1 of 2 planned tools evaluated`).
+- Coverage: the reply counts the evaluated tools against every planned tool (`1 of 2 planned tools evaluated`), and
+  a report comment that misses planned tools carries that line under its agent rating.
 - Markers count only in the bot's own comments, so a pasted marker cannot stop the report or the PR link.
 - Lab trust: the clone tag, shells without profiles, and `.ct/audit.json` validated again on every read.
 - Bounds: a ref cannot start with `-` or contain `..`; `open_fix_pr` takes whole star counts from 1 to 5.
