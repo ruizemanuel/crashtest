@@ -2,12 +2,26 @@
 // module costs nothing until a lab is used. Credentials come from the environment the SDK reads (the deployment's
 // OIDC token on Vercel, `VERCEL_OIDC_TOKEN` from `vercel env pull` locally); none of them is passed into the lab.
 import type { Sandbox } from "@vercel/sandbox";
-import type { LabBox, LabClient, LabCreate } from "./lab.ts";
+import { LabCloneError, shellQuote, type LabBox, type LabClient, type LabCreate } from "./lab.ts";
 
 /** The image S4 measured; Node 24 runs the engine from its TypeScript source. */
 export const LAB_IMAGE = "vercel/sandbox/node:24";
 /** 45 minutes, the longest session on the Hobby plan. */
 export const LAB_TIMEOUT_MS = 2_700_000;
+
+/**
+ * Every command runs through bash without its profiles or rc files: the target's install runs in the lab and could
+ * write them, and a login shell would run them before each later command.
+ */
+export const BASH_ARGS = ["--noprofile", "--norc", "-c"] as const;
+
+/**
+ * The sandbox tag that names the clone's directory. The agent sets it at creation; nothing inside the lab can change
+ * it, unlike any file there.
+ */
+export const CLONE_TAG = "clone";
+
+const CLONE_DIR = /^[A-Za-z0-9_.-]{1,100}$/;
 
 function isNotFound(err: unknown): boolean {
   const status = (err as { response?: { status?: unknown } } | null)?.response?.status;
@@ -15,20 +29,40 @@ function isNotFound(err: unknown): boolean {
 }
 
 /**
- * Prints the directory of the git clone. A git source is cloned into a directory of the sandbox's home (on
- * `vercel/sandbox/node:24`: `/vercel/<repo>`), while commands and relative paths start in the home itself.
+ * Prints the clone's directory. A git source is cloned into a directory of the sandbox's home named after the
+ * repository (on `vercel/sandbox/node:24`: `/vercel/<repo>`), while commands and relative paths start in the home.
  */
-export const FIND_CLONE = 'for d in "$HOME"/*/; do if [ -d "$d.git" ]; then cd "$d" && pwd && exit 0; fi; done; exit 1';
+export function cloneLookup(dir: string): string {
+  return `cd "$HOME"/${shellQuote(dir)} && [ -d .git ] && pwd`;
+}
 
-/** A lab box whose commands and paths are relative to the clone's directory, which it looks up once. */
+/** What `Sandbox.create` gets for a lab, including the clone tag. */
+export function sandboxCreateParams(spec: LabCreate) {
+  return {
+    name: spec.name,
+    source: { type: "git" as const, url: spec.gitUrl, depth: 1, ...(spec.revision === null ? {} : { revision: spec.revision }) },
+    image: LAB_IMAGE,
+    resources: { vcpus: 2 },
+    timeout: LAB_TIMEOUT_MS,
+    persistent: true,
+    networkPolicy: spec.networkPolicy,
+    tags: { [CLONE_TAG]: spec.cloneDir },
+  };
+}
+
+/** A lab box whose commands and paths are relative to the clone's directory, which it looks up once from the tag. */
 export function labBoxOf(sandbox: Sandbox): LabBox {
   let root: Promise<string> | undefined;
   const clone = (): Promise<string> => {
     root ??= (async () => {
-      const found = await sandbox.runCommand({ cmd: "bash", args: ["-lc", FIND_CLONE] });
-      const dir = (await found.stdout()).trim();
-      if (found.exitCode !== 0 || dir === "") throw new Error(`the lab ${sandbox.name} has no git clone in its home directory`);
-      return dir;
+      const dir = sandbox.tags?.[CLONE_TAG];
+      if (dir === undefined || dir === "." || dir === ".." || !CLONE_DIR.test(dir)) {
+        throw new Error(`the lab ${sandbox.name} has no usable clone tag; ask for the audit again`);
+      }
+      const found = await sandbox.runCommand({ cmd: "bash", args: [...BASH_ARGS, cloneLookup(dir)] });
+      const path = (await found.stdout()).trim();
+      if (found.exitCode !== 0 || path === "") throw new LabCloneError(`the lab ${sandbox.name} has no git clone at $HOME/${dir}`);
+      return path;
     })().catch((err: unknown) => {
       root = undefined;
       throw err;
@@ -38,11 +72,11 @@ export function labBoxOf(sandbox: Sandbox): LabBox {
   return {
     name: sandbox.name,
     async run(command) {
-      const done = await sandbox.runCommand({ cmd: "bash", args: ["-lc", command], cwd: await clone() });
+      const done = await sandbox.runCommand({ cmd: "bash", args: [...BASH_ARGS, command], cwd: await clone() });
       return { exitCode: done.exitCode, stdout: await done.stdout(), stderr: await done.stderr() };
     },
     async runDetached(command) {
-      await sandbox.runCommand({ cmd: "bash", args: ["-lc", command], cwd: await clone(), detached: true });
+      await sandbox.runCommand({ cmd: "bash", args: [...BASH_ARGS, command], cwd: await clone(), detached: true });
     },
     async readText(path) {
       const buffer = await sandbox.readFileToBuffer({ path: `${await clone()}/${path}` });
@@ -76,16 +110,7 @@ export function vercelLabClient(): LabClient {
     },
     async create(spec: LabCreate) {
       const { Sandbox } = await import("@vercel/sandbox");
-      const sandbox = await Sandbox.create({
-        name: spec.name,
-        source: { type: "git", url: spec.gitUrl, depth: 1, ...(spec.revision === null ? {} : { revision: spec.revision }) },
-        image: LAB_IMAGE,
-        resources: { vcpus: 2 },
-        timeout: LAB_TIMEOUT_MS,
-        persistent: true,
-        networkPolicy: spec.networkPolicy,
-      });
-      return labBoxOf(sandbox);
+      return labBoxOf(await Sandbox.create(sandboxCreateParams(spec)));
     },
   };
 }

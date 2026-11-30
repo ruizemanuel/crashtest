@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   auditIdOf,
+  cloneDirOf,
   crashtestCommand,
   ensureLab,
   jobStatus,
   LAB_INSTALL_POLICY,
   LabInputError,
+  labSpecOf,
   seal,
   setupScript,
   shellQuote,
@@ -102,8 +104,9 @@ test("ensureLab twice creates one sandbox and starts setup once", async () => {
 
   assert.equal(box1, box2);
   assert.deepEqual(client.creates, [
-    { name: "ct-a0123456789ab", gitUrl: "https://github.com/ruizemanuel/crashtest.git", revision: null, networkPolicy: LAB_INSTALL_POLICY },
+    { name: "ct-a0123456789ab", gitUrl: "https://github.com/ruizemanuel/crashtest.git", revision: null, networkPolicy: LAB_INSTALL_POLICY, cloneDir: "crashtest" },
   ]);
+  assert.equal(cloneDirOf("o/b.js"), "b.js");
   const box = client.boxes.get("ct-a0123456789ab")!;
   assert.deepEqual(box.calls.filter((call) => call.startsWith("detached ")), ["detached bash .ct/jobs/setup.sh"]);
   assert.equal(box.files.get(".git/info/exclude"), "/.ct/\n");
@@ -192,6 +195,16 @@ test("startCrashtestJob refuses a lab whose setup failed", async () => {
   box.finish("setup", 3, "", "no lockfile at the repo root\n");
   await assert.rejects(startCrashtestJob(box, spec(), "plan", ["plan", "--json"]), /setup/);
   assert.equal(box.files.has(".ct/jobs/plan.started"), false);
+});
+
+test("labSpecOf re-validates the audit spec read from the lab", () => {
+  assert.deepEqual(labSpecOf({ ...spec(), extra: 1 }, "a0123456789ab"), spec());
+  assert.deepEqual(labSpecOf(spec({ ref: "main" }), "a0123456789ab"), spec({ ref: "main" }));
+  for (const bad of [{ auditId: "a999999999999" }, { repository: "../x" }, { ref: "-x" }, { appDir: "../.." }, { engineRef: "abc" }, { ref: 5 }]) {
+    assert.throws(() => labSpecOf({ ...spec(), ...bad }, "a0123456789ab"), LabInputError, JSON.stringify(bad));
+  }
+  assert.throws(() => labSpecOf("x", "a0123456789ab"), LabInputError);
+  assert.throws(() => labSpecOf(null, "a0123456789ab"), LabInputError);
 });
 
 test("unsafe names and paths are rejected and quoting is exact", () => {

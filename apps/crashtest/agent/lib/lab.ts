@@ -2,6 +2,8 @@
 // engine against it. Everything here is written to be called again after a crash or a replayed workflow step: the
 // sandbox has a deterministic name, files are whole-file writes, and a job starts only once (its started marker).
 // Target code only ever runs inside the lab, and every `crashtest` command runs after the lab is sealed (`deny-all`).
+// Target code can write any file in the lab, so the lab finds its clone from a tag set at creation, and the audit spec
+// it saved is validated again every time it is read.
 import { createHash } from "node:crypto";
 
 export interface LabBox {
@@ -21,6 +23,8 @@ export interface LabCreate {
   gitUrl: string;
   revision: string | null;
   networkPolicy: { allow: string[] };
+  /** The directory of the sandbox's home that the git source is cloned into: the repository's name. */
+  cloneDir: string;
 }
 
 export interface LabClient {
@@ -45,6 +49,11 @@ export const ENGINE_REPOSITORY = "https://github.com/ruizemanuel/crashtest.git";
 /** A tool name, app dir, ref or repository that is not safe to use. */
 export class LabInputError extends Error {
   override name = "LabInputError";
+}
+
+/** The lab has no git clone where its tag says, which is what a repository that cannot be cloned leaves. */
+export class LabCloneError extends Error {
+  override name = "LabCloneError";
 }
 
 const TOOL = /^[A-Za-z0-9_-]{1,64}$/;
@@ -73,6 +82,34 @@ export function validateRef(ref: string): string {
 
 export function validateRepository(repository: string): string {
   return checked("repository", repository, REPOSITORY, !repository.split("/").some((part) => part === "." || part === ".."));
+}
+
+/** The directory a git source of `owner/repo` is cloned into. */
+export function cloneDirOf(repository: string): string {
+  return repository.slice(repository.indexOf("/") + 1);
+}
+
+const ENGINE_REF = /^[0-9a-f]{40}$/;
+
+/** The audit spec read back from the lab's `.ct/audit.json`, checked as if it came from outside: only its fields. */
+export function labSpecOf(json: unknown, auditId: string): LabSpec {
+  if (typeof json !== "object" || json === null) throw new LabInputError("the audit spec is not an object");
+  const o = json as Record<string, unknown>;
+  if (o.auditId !== auditId) throw new LabInputError(`the audit spec is for ${JSON.stringify(o.auditId)}, not ${auditId}`);
+  const text = (key: string): string => {
+    if (typeof o[key] !== "string") throw new LabInputError(`the audit spec has no ${key}`);
+    return o[key] as string;
+  };
+  if (o.ref !== null && typeof o.ref !== "string") throw new LabInputError("the audit spec's ref is neither null nor a string");
+  const engineRef = text("engineRef");
+  if (!ENGINE_REF.test(engineRef)) throw new LabInputError("the audit spec's engineRef is not a full commit SHA");
+  return {
+    auditId,
+    repository: validateRepository(text("repository")),
+    ref: o.ref === null ? null : validateRef(o.ref),
+    appDir: validateAppDir(text("appDir")),
+    engineRef,
+  };
 }
 
 /** A single-quoted shell word: `'` becomes `'\''`. */
@@ -135,7 +172,13 @@ export async function ensureLab(client: LabClient, spec: LabSpec): Promise<LabBo
   const name = labName(spec.auditId);
   const box =
     (await client.find(name)) ??
-    (await client.create({ name, gitUrl: `https://github.com/${spec.repository}.git`, revision: spec.ref, networkPolicy: LAB_INSTALL_POLICY }));
+    (await client.create({
+      name,
+      gitUrl: `https://github.com/${spec.repository}.git`,
+      revision: spec.ref,
+      networkPolicy: LAB_INSTALL_POLICY,
+      cloneDir: cloneDirOf(spec.repository),
+    }));
   // `.ct/` stays out of git, so the report does not see the clone as dirty.
   await box.writeText(".git/info/exclude", "/.ct/\n");
   await box.writeText(".ct/audit.json", `${JSON.stringify(spec, null, 2)}\n`);

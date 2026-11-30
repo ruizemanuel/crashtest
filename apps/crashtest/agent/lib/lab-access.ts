@@ -19,13 +19,20 @@ const AUDIT_ID = /^a[0-9a-f]{12}$/;
 /** The audit's lab and its spec, or why it cannot be used. */
 export async function openLab(auditId: string): Promise<{ box: LabBox; spec: LabSpec } | Failure> {
   if (!AUDIT_ID.test(auditId)) return { ok: false, error: `"${auditId}" is not an audit id: use the auditId that plan_audit returned` };
-  const { labName } = await import("./lab.ts");
+  const { labName, labSpecOf } = await import("./lab.ts");
   const { vercelLabClient } = await import("./vercel-lab.ts");
   const box = await vercelLabClient().find(labName(auditId));
   if (box === null) return { ok: false, error: `there is no lab for audit ${auditId}: run plan_audit first` };
   const audit = await box.readText(".ct/audit.json");
   if (audit === null) return { ok: false, error: `the lab of audit ${auditId} has no audit spec: run plan_audit again` };
-  return { box, spec: JSON.parse(audit) as LabSpec };
+  // Target code can write the lab's files, so the spec is checked again on every read.
+  let spec: LabSpec;
+  try {
+    spec = labSpecOf(JSON.parse(audit), auditId);
+  } catch (err) {
+    return { ok: false, error: `the lab of audit ${auditId} has an unusable audit spec (${(err as Error).message}); ask for the audit again` };
+  }
+  return { box, spec };
 }
 
 export async function savedPlan(box: LabBox): Promise<SavedPlan | null> {
