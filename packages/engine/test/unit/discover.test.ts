@@ -37,12 +37,12 @@ function info(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 /** A lab whose authored tools are `toolFiles` and whose `eve info` prints `stdout`. */
-function setup(t: TestContext, stdout: string, toolFiles: string[], eveDts: Record<string, string> = {}): Lab {
+function setup(t: TestContext, stdout: string, toolFiles: string[], eveDts: Record<string, string> = {}, stub = STUB_EVE): Lab {
   const root = mkdtempSync(join(tmpdir(), "ct-discover-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const labDir = join(root, "app", ".crashtest", "lab");
   put(join(root, "eve"), "package.json", JSON.stringify({ name: "eve", version: "1.5.0", bin: { eve: "bin/eve.js" } }));
-  put(join(root, "eve"), "bin/eve.js", STUB_EVE);
+  put(join(root, "eve"), "bin/eve.js", stub);
   for (const [rel, content] of Object.entries(eveDts)) put(join(root, "eve", "dist"), rel, content);
   put(labDir, "eve-info.stub", stdout);
   for (const file of toolFiles) put(labDir, `agent/tools/${file}`, "export default {};\n");
@@ -157,4 +157,19 @@ process.stdout.write(JSON.stringify(info));
 `,
   );
   assert.deepEqual((await discover(lab, {})).tools.map((tool) => tool.name), ["naive"]);
+});
+
+/** A stub `eve` that, like an app whose channel needs a variable at load time, fails without SLACK_CONNECTOR. */
+const NEEDS_ENV_EVE = `if (process.env.SLACK_CONNECTOR !== "slack/crashtest") {
+  process.stderr.write("SLACK_CONNECTOR is required\\n");
+  process.exit(1);
+}
+process.stdout.write(require("node:fs").readFileSync("eve-info.stub", "utf8"));
+`;
+
+test("eve info runs with the config's env", async (t) => {
+  const lab = setup(t, JSON.stringify(info()), ["naive.ts", "readonly.ts"], {}, NEEDS_ENV_EVE);
+  const discovery = await discover(lab, { env: { SLACK_CONNECTOR: "slack/crashtest" } });
+  assert.deepEqual(discovery.tools.map((tool) => tool.name), ["naive", "readonly"]);
+  await assert.rejects(discover(lab, {}), (err: unknown) => err instanceof EngineError && /SLACK_CONNECTOR is required/.test(err.message));
 });

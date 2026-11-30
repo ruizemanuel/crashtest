@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertSupportedEve, preloadImportFlag, resolveEveBin, withPreload } from "./driver/process.ts";
+import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
 import { preloadPath } from "./paths.ts";
 
@@ -154,6 +155,17 @@ export function preloadedLabEnv(base: NodeJS.ProcessEnv, extra: Record<string, s
     EVE_TELEMETRY_DISABLED: "1",
     NODE_OPTIONS: withPreload(extra.NODE_OPTIONS ?? kept.NODE_OPTIONS, preloadImportFlag(preloadPath())),
   });
+}
+
+/** Read by the lab channel (see the channel shim in overlay.ts): the session identity of a cell, never the config's. */
+export const SESSION_AUTH_VAR = "CT_SESSION_AUTH";
+
+/**
+ * The config's `env` for a lab eve process (discovery and cells), without `SESSION_AUTH_VAR` in any letter case: only
+ * the configured `auth` sets the session identity.
+ */
+export function configEnv(config: CrashtestConfig): Record<string, string> {
+  return Object.fromEntries(Object.entries(config.env ?? {}).filter(([name]) => name.toUpperCase() !== SESSION_AUTH_VAR));
 }
 
 /**

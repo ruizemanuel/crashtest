@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
 import { dirname, join } from "node:path";
 import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
-import { preloadedLabEnv, type Lab } from "./lab.ts";
+import { configEnv, preloadedLabEnv, type Lab } from "./lab.ts";
 import type { EveFacts, JsonSchema, ToolInfo } from "./types.ts";
 
 /** Why discovery left a tool out of the run: eve did not list it, or the config excludes it. The report reads these. */
@@ -41,7 +41,7 @@ interface EveInfo {
 
 /** Which tools the lab has, which authored files eve did not pick up, and what the installed eve can do. */
 export async function discover(lab: Lab, config: CrashtestConfig): Promise<Discovery> {
-  const info = readEveInfo(lab);
+  const info = readEveInfo(lab, config);
   const listed = new Set(Array.isArray(info.tools) ? info.tools.filter((t): t is string => typeof t === "string") : []);
   const excluded = new Set(config.tools?.exclude ?? []);
   const schemas = info.toolInputSchemas?.root ?? {};
@@ -102,14 +102,15 @@ function asSchema(value: unknown): JsonSchema | null {
  * It runs with the preload (no crash point) in its own run directory, `<outDir>/runs/_discover`: eve can fetch
  * at this point too (its model catalog), and no request may leave the lab. Telemetry is off (see `preloadedLabEnv`):
  * its detached flush process would keep the lab as its working directory, and on Windows the lab then cannot be wiped.
+ * It gets the config's `env` like every cell, since an app module can need a variable just to load.
  */
-function readEveInfo(lab: Lab): EveInfo {
+function readEveInfo(lab: Lab, config: CrashtestConfig): EveInfo {
   const runDir = join(lab.outDir, "runs", DISCOVER_RUN);
   rmSync(runDir, { recursive: true, force: true, maxRetries: 5 });
   mkdirSync(runDir, { recursive: true });
   const result = spawnSync(process.execPath, [lab.eveBin, "info", "--json"], {
     cwd: lab.labDir,
-    env: preloadedLabEnv(process.env, { CT_RUN_DIR: runDir, CT_CRASH_POINT: "none" }),
+    env: preloadedLabEnv(process.env, { ...configEnv(config), CT_RUN_DIR: runDir, CT_CRASH_POINT: "none" }),
     encoding: "utf8",
     timeout: INFO_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,

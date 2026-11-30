@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { EngineError } from "../../src/errors.ts";
 import { preloadImportFlag } from "../../src/driver/process.ts";
-import { createLab, labEnv, preloadedLabEnv, removeLab } from "../../src/lab.ts";
+import { configEnv, createLab, labEnv, preloadedLabEnv, removeLab } from "../../src/lab.ts";
 import { preloadPath } from "../../src/paths.ts";
 
 const EVE_STUB = JSON.stringify({ name: "eve", version: "1.5.0", bin: { eve: "bin/eve.js" } });
@@ -385,4 +385,9 @@ test("preloadedLabEnv appends the preload to NODE_OPTIONS given in extra, or use
   const flag = preloadImportFlag(preloadPath());
   assert.equal(preloadedLabEnv({ NODE_OPTIONS: "--base" }, { NODE_OPTIONS: "--configured" }).NODE_OPTIONS, `--configured ${flag}`);
   assert.equal(preloadedLabEnv({}, {}).NODE_OPTIONS, flag);
+});
+
+test("configEnv passes the config env except the session identity", () => {
+  assert.deepEqual(configEnv({ env: { SLACK_CONNECTOR: "slack/x", ct_session_auth: "{}" } }), { SLACK_CONNECTOR: "slack/x" });
+  assert.deepEqual(configEnv({}), {});
 });
