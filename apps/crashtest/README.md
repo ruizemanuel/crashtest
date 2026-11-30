@@ -55,9 +55,12 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
    jobs never run at the same time; a job that a lab restart killed is reported as failed instead of waited on.
 5. After the report, and after any failure, the lab is stopped, keeping its files for a fix; a fix runs
    `crashtest fix --apply` in the same lab and re-runs the lanes on the patched copy.
-6. Target code can write any file in the lab, so the agent trusts none of them to find its way: the clone's directory
-   comes from a sandbox tag the agent sets at creation, commands run through `bash --noprofile --norc`, and the
-   audit spec saved in the lab is validated again every time it is read.
+6. The agent does not find its way around the lab through files there: the clone's directory comes from a sandbox
+   tag the agent sets at creation, commands run through `bash --noprofile --norc`, and the audit spec saved in the
+   lab is validated again every time it is read. This keeps stray files and shell profiles from redirecting it; it
+   is no defence against hostile target code, which can do anything inside the lab. The boundary is the lab itself:
+   it is sealed and holds no credentials, its results are only reported, and its patch reaches the repository only
+   as a pull request that a person approved.
 
 The fix's identity fields (the input fields that identify one business operation) are chosen by the `fixer`
 subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request
