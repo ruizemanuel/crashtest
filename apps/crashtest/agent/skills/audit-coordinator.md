@@ -30,15 +30,17 @@ lane takes one to five minutes. A lane that returns `error` is reported in the r
 
 ## 4. Report
 
-Call `aggregate_report` once with the `auditId`. It returns `markdown`, `agent` (`stars`, `evaluated`, `total`) and
-`belowFour`.
+Call `aggregate_report` once with the `auditId`. It returns `markdown`, `agent` (`stars`, `evaluated`, `total`),
+`coverage` (such as `1 of 2 planned tools evaluated`, counted against every tool the plan found) and `belowFour`.
 
 ## 5. Reply
 
 - Count the runs: the sum of `runs` over the lanes.
 - On GitHub (the session has a GitHub context), the report Markdown is posted for you as a separate comment. Reply
   in at most three lines:
-  1. the agent rating, such as `Agent rating: 1/5 (5 of 6 tools evaluated).`
+  1. the agent rating with `coverage` copied as returned: `Agent rating: <stars>/5 (<coverage>).`, such as
+     `Agent rating: 1/5 (5 of 6 planned tools evaluated).`, or `Agent rating: not evaluated (<coverage>).` when
+     `agent.stars` is null.
   2. `In lab: <runs> runs, eve <eve>, commit <commit>.`
   3. when `belowFour` is not empty: an offer to prepare a fix for those tools, answered with a mention of the bot
      and the word `fix`.

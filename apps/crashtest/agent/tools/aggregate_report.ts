@@ -6,7 +6,8 @@ import { jobState, readReport, startReportJob, stopLab } from "../lib/lab-steps.
 export default defineWorkflowTool({
   description:
     "Build the audit's report from the lanes that ran, after the last run_lane. Returns the report in Markdown, the " +
-    "agent rating and the tools rated below 4 stars, then stops the lab (its files stay for a fix).",
+    "agent rating, the coverage against the planned tools (copy `coverage` as returned) and the tools rated below 4 " +
+    "stars, then stops the lab (its files stay for a fix).",
   inputSchema: z.object({
     auditId: z.string().describe("The auditId plan_audit returned."),
   }),

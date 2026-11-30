@@ -142,18 +142,18 @@ export async function startReportJob(auditId: string): Promise<{ ok: true } | Fa
 }
 
 export async function readReport(auditId: string): Promise<
-  { ok: true; auditId: string; markdown: string; agent: { stars: number | null; evaluated: number; total: number }; belowFour: string[] } | Failure
+  | { ok: true; auditId: string; markdown: string; agent: { stars: number | null; evaluated: number; total: number }; belowFour: string[]; planned: number; coverage: string }
+  | Failure
 > {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
+  const { reportSummary } = await import("./audit.ts");
   const dir = `${lab.spec.appDir}/.crashtest`;
   const markdown = await lab.box.readText(`${dir}/report.md`);
   const json = await lab.box.readText(`${dir}/report.json`);
   if (markdown === null || json === null) return { ok: false, error: `the report of audit ${auditId} is missing` };
-  const report = JSON.parse(json) as { agent: { stars: number | null; evaluated: number; total: number }; tools: { tool: string; stars: number | null }[] };
-  const belowFour = report.tools.filter((tool) => tool.stars !== null && tool.stars < 4).map((tool) => tool.tool);
-  return { ok: true, auditId, markdown, agent: report.agent, belowFour };
+  return { ok: true, auditId, markdown, ...reportSummary(JSON.parse(json), await savedPlan(lab.box)) };
 }
 
 /** Stops the lab's compute; its files stay for a fix. */

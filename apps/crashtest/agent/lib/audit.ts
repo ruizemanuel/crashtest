@@ -57,6 +57,23 @@ export function laneSummary(lane: LaneJson): { tool: string; stars: number | nul
 }
 
 /**
+ * What the agent reads from the engine's `report.json`: the agent rating, the tools below 4 stars, and the coverage
+ * against every tool the plan found. The engine counts only the tools that have a lane, so a failed lane would drop
+ * out of its "N of N tools evaluated"; `planned` keeps it in the count.
+ */
+export function reportSummary(
+  report: unknown,
+  plan: { planned: string[] } | null,
+): { agent: { stars: number | null; evaluated: number; total: number }; belowFour: string[]; planned: number; coverage: string } {
+  const { agent, tools } = (report ?? {}) as { agent?: unknown; tools?: unknown };
+  if (typeof agent !== "object" || agent === null || !Array.isArray(tools)) throw new Error("the report JSON has no agent rating");
+  const rating = agent as { stars: number | null; evaluated: number; total: number };
+  const belowFour = (tools as { tool: string; stars: number | null }[]).filter((tool) => tool.stars !== null && tool.stars < 4).map((tool) => tool.tool);
+  const planned = Math.max(plan?.planned.length ?? 0, rating.total);
+  return { agent: rating, belowFour, planned, coverage: `${rating.evaluated} of ${planned} planned ${planned === 1 ? "tool" : "tools"} evaluated` };
+}
+
+/**
  * The line of a job's stderr that says what went wrong: the engine's `crashtest: <message>` line when there is one
  * (its progress lines come first), else the last non-empty line. At most 300 chars.
  */

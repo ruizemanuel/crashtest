@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { auditTarget, errorLine, laneSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
+import { auditTarget, errorLine, laneSummary, reportSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
 import { allowedOwners, engineRef } from "../agent/lib/config.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
@@ -68,4 +68,14 @@ test("allowedOwners splits, trims and lowercases", () => {
   assert.deepEqual(allowedOwners({ CRASHTEST_ALLOWED_OWNERS: " RuizEmanuel, acme ,,  " }), ["ruizemanuel", "acme"]);
   assert.deepEqual(allowedOwners({ CRASHTEST_ALLOWED_OWNERS: "" }), []);
   assert.deepEqual(allowedOwners({}), []);
+});
+
+test("the coverage counts the planned tools, not only the lanes that reported", () => {
+  const one = { agent: { stars: 5, evaluated: 1, total: 1 }, tools: [{ tool: "a", stars: 5 }] };
+  assert.deepEqual(reportSummary(one, { planned: ["a", "b"] }), { agent: one.agent, belowFour: [], planned: 2, coverage: "1 of 2 planned tools evaluated" });
+  assert.equal(reportSummary(one, null).coverage, "1 of 1 planned tool evaluated");
+  const mixed = { agent: { stars: 1, evaluated: 2, total: 3 }, tools: [{ tool: "a", stars: 1 }, { tool: "b", stars: 4 }, { tool: "c", stars: null }] };
+  assert.deepEqual(reportSummary(mixed, { planned: ["a", "b", "c"] }).belowFour, ["a"]);
+  assert.equal(reportSummary({ agent: { stars: null, evaluated: 0, total: 1 }, tools: [{ tool: "a", stars: null }] }, { planned: ["a", "b", "c"] }).coverage, "0 of 3 planned tools evaluated");
+  assert.throws(() => reportSummary({ tools: [] }, null), /agent rating/);
 });
