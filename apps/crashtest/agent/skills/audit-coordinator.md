@@ -6,12 +6,13 @@ description: The step-by-step procedure for a Crashtest audit, from parsing the 
 
 ## 1. Parse the request
 
-The message looks like `audit [appDir] [tools…]`, after the bot mention is removed.
+On GitHub the message looks like `audit [appDir] [tools…]`, after the bot mention is removed. Outside GitHub it
+looks like `audit <owner/repo> [appDir] [tools…]`.
 
-- A first word that contains `/` or is `.` is the `appDir` (for example `examples/acme-support`).
+- Outside GitHub, the first word after `audit` is the `repository` (`owner/repo`). Always pass it.
+- On GitHub never pass `repository`: the thread's repository is audited.
+- The next word, when it contains `/` or is `.`, is the `appDir` (for example `examples/acme-support`).
 - The remaining words are tool names. No names means every tool.
-- Outside GitHub, a word shaped `owner/repo` that is clearly a repository (or given after "repo") is the repository.
-  On GitHub never pass `repository`: the thread's repository is audited.
 - Do not guess missing parts. If the message has no `audit` request, explain the syntax instead.
 
 ## 2. Plan

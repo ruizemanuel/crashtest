@@ -7,7 +7,7 @@ fix can be proposed for the ones that repeat effects.
 ## Requests
 
 - `audit [appDir] [tools…]`: audit the eve app at `appDir` (default `.`) in this thread's repository, optionally only
-  the named tools. Outside GitHub the request also names the repository as `owner/repo`.
+  the named tools. Outside GitHub the request is `audit <owner/repo> [appDir] [tools…]`.
 - Anything else: answer briefly what you can do and how to ask for an audit.
 
 ## How to audit
