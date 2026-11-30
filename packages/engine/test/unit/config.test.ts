@@ -151,7 +151,7 @@ test("config: a misspelled key in a scenario names its full path", () => {
 test("config: a misspelled key in a fixture names its full path", () => {
   assertUnknownKey(
     { fixtures: [{ url: "x" }, { url: "y", statuscode: 200 }] },
-    /unknown key "fixtures\[1\]\.statuscode"; allowed keys: method, url, status, body$/,
+    /unknown key "fixtures\[1\]\.statuscode"; allowed keys: method, url, status, body, repeat$/,
   );
 });
 
@@ -195,4 +195,60 @@ test("sessionAuthFor prefers the tool's own identity and ignores inherited keys"
   assert.equal(sessionAuthFor(config, "watch")?.authenticator, "github");
   assert.equal(sessionAuthFor(config, "other")?.authenticator, "slack-webhook");
   assert.equal(sessionAuthFor({}, "constructor"), undefined);
+});
+
+function loads(config: unknown): CrashtestConfig {
+  return withApp(JSON.stringify(config), (dir) => loadConfig(dir));
+}
+
+function rejects(config: unknown, pattern: RegExp): void {
+  withApp(JSON.stringify(config), (dir) => {
+    assert.throws(
+      () => loadConfig(dir),
+      (err: unknown) => err instanceof ConfigError && pattern.test(err.message),
+      JSON.stringify(config),
+    );
+  });
+}
+
+const REPEAT_METHOD = /"fixtures\[0\]\.method" must be "PUT", "PATCH" or "DELETE" when the fixture has "repeat"$/;
+
+test("config: a fixture with repeat on PUT, PATCH or DELETE loads", () => {
+  for (const [method, repeat] of [
+    ["put", {}],
+    ["PATCH", { status: 409 }],
+    ["Delete", { body: { a: "{{path.-1}}" } }],
+  ] as const) {
+    const config = loads({ fixtures: [{ method, url: "https://api.acme.test/v1/tasks/*", repeat }] });
+    assert.deepEqual(config.fixtures?.[0]?.repeat, repeat);
+  }
+});
+
+test("config: repeat needs an explicit PUT, PATCH or DELETE method", () => {
+  rejects({ fixtures: [{ url: "https://api.acme.test/*", repeat: {} }] }, REPEAT_METHOD);
+  rejects({ fixtures: [{ method: "POST", url: "https://api.acme.test/*", repeat: {} }] }, REPEAT_METHOD);
+  rejects({ fixtures: [{ method: "GET", url: "https://api.acme.test/*", repeat: {} }] }, REPEAT_METHOD);
+});
+
+test("config: repeat is checked like a fixture", () => {
+  const fixture = { method: "PUT", url: "https://api.acme.test/*" };
+  rejects({ fixtures: [{ ...fixture, repeat: [] }] }, /"fixtures\[0\]\.repeat" must be an object$/);
+  rejects({ fixtures: [{ ...fixture, repeat: { status: "409" } }] }, /"fixtures\[0\]\.repeat\.status" must be an integer$/);
+  rejects({ fixtures: [{ ...fixture, repeat: { statu: 409 } }] }, /unknown key "fixtures\[0\]\.repeat\.statu"; allowed keys: status, body$/);
+});
+
+test("config: a malformed template token is a config error that names it", () => {
+  rejects(
+    { fixtures: [{ url: "https://api.acme.test/*", body: { id: "{{path.x}}" } }] },
+    /"fixtures\[0\]\.body" has a malformed template token \{\{path\.x\}\}; tokens are \{\{path\.<n>\}\}, \{\{body\}\} and \{\{body\.<field>\}\}$/,
+  );
+  rejects(
+    { fixtures: [{ method: "PUT", url: "https://api.acme.test/*", repeat: { body: ["{{body.}}"] } }] },
+    /"fixtures\[0\]\.repeat\.body" has a malformed template token \{\{body\.\}\}/,
+  );
+});
+
+test("config: literal mustache text in a fixture body is valid", () => {
+  const body = { greeting: "Hello {{firstName}}", raw: "{{bodyText}}" };
+  assert.deepEqual(loads({ fixtures: [{ url: "https://mail.acme.test/*", body }] }).fixtures?.[0]?.body, body);
 });

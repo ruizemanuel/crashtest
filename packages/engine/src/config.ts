@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ConfigError } from "./errors.ts";
 import type { Fixture } from "./preload/fake-provider.ts";
+import { templateProblems } from "./preload/fixture-template.ts";
 
 /** The caller identity the lab channel gives a session (eve's `ctx.session.auth.current`), for tools that check it. */
 export interface SessionAuth {
@@ -32,7 +33,9 @@ const SCENARIO_KEYS = ["input", "freeText", "auth"] as const;
 const SESSION_AUTH_KEYS = ["authenticator", "principalId", "principalType", "attributes", "issuer", "subject"] as const;
 const SESSION_AUTH_REQUIRED = ["authenticator", "principalId", "principalType"] as const;
 const SESSION_AUTH_OPTIONAL = ["issuer", "subject"] as const;
-const FIXTURE_KEYS = ["method", "url", "status", "body"] as const;
+const FIXTURE_KEYS = ["method", "url", "status", "body", "repeat"] as const;
+const REPEAT_KEYS = ["status", "body"] as const;
+const REPEAT_METHODS = new Set(["PUT", "PATCH", "DELETE"]);
 const ALLOWED_KEYS = ["scenarios", "identity", "env", "fixtures", "effects", "waivers", "tools", "auth"] as const;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -105,7 +108,25 @@ function validateFixtures(path: string, value: unknown): void {
     if (typeof body.url !== "string") bad(path, `${where}.url`, "a string");
     if ("method" in body && typeof body.method !== "string") bad(path, `${where}.method`, "a string");
     if ("status" in body && !Number.isInteger(body.status)) bad(path, `${where}.status`, "an integer");
+    if ("repeat" in body) {
+      const repeat = objectOf(path, `${where}.repeat`, body.repeat);
+      rejectUnknownKeys(path, `${where}.repeat`, repeat, REPEAT_KEYS);
+      if ("status" in repeat && !Number.isInteger(repeat.status)) bad(path, `${where}.repeat.status`, "an integer");
+      if (typeof body.method !== "string" || !REPEAT_METHODS.has(body.method.toUpperCase())) {
+        bad(path, `${where}.method`, `"PUT", "PATCH" or "DELETE" when the fixture has "repeat"`);
+      }
+      rejectMalformedTokens(path, `${where}.repeat.body`, repeat.body);
+    }
+    rejectMalformedTokens(path, `${where}.body`, body.body);
   });
+}
+
+/** Throws a ConfigError naming the first malformed template token in a fixture's answer at `where`. */
+function rejectMalformedTokens(path: string, where: string, value: unknown): void {
+  const [token] = templateProblems(value);
+  if (token !== undefined) {
+    throw new ConfigError(`${path}: "${where}" has a malformed template token ${token}; tokens are {{path.<n>}}, {{body}} and {{body.<field>}}`);
+  }
 }
 
 function validateStringListSection(path: string, section: string, key: string, value: unknown): void {

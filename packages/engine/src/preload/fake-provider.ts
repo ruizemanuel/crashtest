@@ -40,7 +40,13 @@ export interface Fixture {
   /** Matched against the full request URL; `*` matches any run of characters, including `/`. */
   url: string;
   status?: number;
+  /** May hold template tokens that repeat the request (see `fixture-template.ts`). */
   body?: unknown;
+  /**
+   * The answer to a PUT, PATCH or DELETE whose object already holds a write in this run. Its status and body default
+   * to the fixture's; a status of 400 or more refuses the write, which then changes nothing.
+   */
+  repeat?: { status?: number; body?: unknown };
 }
 
 export interface IdempotencyRecord {
