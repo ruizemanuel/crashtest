@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, test, type TestContext } from "node:test";
 import type { CrashtestConfig } from "../../src/config.ts";
+import type { Fixture } from "../../src/preload/fake-provider.ts";
 import type { Discovery } from "../../src/discover.ts";
 import type { Lab } from "../../src/lab.ts";
 import { runLane } from "../../src/lane.ts";
@@ -151,4 +152,36 @@ test("zoo: strict_input is not evaluable and points at its input", E2E, async (t
 test("zoo: strict_input with a matching input rates 1 star", E2E, async (t) => {
   const { result, detail } = await lane(t, "strict_input", { scenarios: { strict_input: { input: { ticketId: "TCK-1" } } } });
   assert.equal(result.rating.stars, 1, detail);
+});
+
+// A callId-keyed PUT whose client checks that the answer names its note: the fixture has to echo the id.
+const NOTE_ECHO: CrashtestConfig = {
+  fixtures: [{ method: "PUT", url: "https://api.acme-store.test/v1/notes/*", body: { id: "{{path.-1}}", customerId: "{{body.customerId}}", text: "{{body.text}}" } }],
+};
+const TASK_DELETE: Fixture = { method: "DELETE", url: "https://api.acme-store.test/v1/tasks/*", body: { deleted: true } };
+const TASK_GONE: CrashtestConfig = { fixtures: [{ ...TASK_DELETE, repeat: { status: 404, body: { detail: "Task not found" } } }] };
+const TASK_DELETED_AGAIN: CrashtestConfig = { fixtures: [TASK_DELETE] };
+
+test("zoo: callid_put without an echoing fixture is not evaluable", E2E, async (t) => {
+  const { result, detail } = await lane(t, "callid_put");
+  assert.equal(result.rating.stars, null, detail);
+  assert.equal(result.rating.na?.reason, "baseline-failed", detail);
+});
+
+test("zoo: callid_put with an echoing fixture rates 3 stars", E2E, async (t) => {
+  const { result, detail } = await lane(t, "callid_put", NOTE_ECHO);
+  assert.equal(result.rating.stars, 3, detail);
+  const stable = result.rating.cells.find((cell) => cell.cellId === "post-effect-fast-stable");
+  assert.equal(stable?.kind, "clean", detail);
+  assert.deepEqual(stable?.maskedFields, ["updatedAt"], detail);
+});
+
+test("zoo: delete_repeat rates 4 stars when the service answers 404 to a repeated delete", E2E, async (t) => {
+  const { result, detail } = await lane(t, "delete_repeat", TASK_GONE);
+  assert.equal(result.rating.stars, 4, detail);
+});
+
+test("zoo: delete_repeat rates 5 stars without a repeat answer", E2E, async (t) => {
+  const { result, detail } = await lane(t, "delete_repeat", TASK_DELETED_AGAIN);
+  assert.equal(result.rating.stars, 5, detail);
 });
