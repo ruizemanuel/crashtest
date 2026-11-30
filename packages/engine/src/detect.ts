@@ -55,7 +55,7 @@ export function withoutRewording(value: unknown): unknown {
 }
 
 /** The methods whose repeat to one object overwrites it rather than adding to it. */
-const OVERWRITES = new Set(["PUT", "DELETE"]);
+const OVERWRITES = new Set(["PUT", "PATCH", "DELETE"]);
 
 /** What the model is told when an interrupted call may or may not have taken effect, as eve words it. */
 const UNCERTAIN = /OUTCOME_UNKNOWN|TOOL_RECOVERY_REQUIRED/;
@@ -124,14 +124,21 @@ function sortedUnique(values: Iterable<string>): string[] {
   return [...new Set(values)].sort();
 }
 
+/** The `[endpoint, object]` keys of the entries that name an object. */
+function objectKeysOf(entries: LedgerEntry[]): Set<string> {
+  return new Set(entries.filter((entry) => entry.object !== undefined).map((entry) => JSON.stringify([entry.endpoint, entry.object])));
+}
+
 /**
- * The entries grouped by the object they write, within their endpoint: one group per object the fake provider
- * names, and one for the endpoint's entries that name none.
+ * The entries grouped for pairing, within their endpoint: one group per object in `shared` (an object both baselines
+ * write), and one for the endpoint's other entries, those that name no object and those whose object only this
+ * baseline writes.
  */
-function groupByObject(entries: LedgerEntry[]): Map<string, LedgerEntry[]> {
+function groupForPairing(entries: LedgerEntry[], shared: ReadonlySet<string>): Map<string, LedgerEntry[]> {
   const groups = new Map<string, LedgerEntry[]>();
   for (const entry of entries) {
-    const key = JSON.stringify([entry.endpoint, entry.object ?? null]);
+    const own = JSON.stringify([entry.endpoint, entry.object ?? null]);
+    const key = shared.has(own) ? own : JSON.stringify([entry.endpoint, null]);
     const group = groups.get(key);
     if (group) group.push(entry);
     else groups.set(key, [entry]);
@@ -141,14 +148,18 @@ function groupByObject(entries: LedgerEntry[]): Map<string, LedgerEntry[]> {
 
 /**
  * The body fields that vary on their own, per endpoint: the sorted top-level keys that differ between the n-th
- * entry to an object in one baseline and the n-th to that object in the other (entries that name no object are
- * paired per endpoint). Pairing per object keeps two objects on one endpoint, such as two Vercel Blob puts that reach
- * the provider in another order, from being compared with each other. Endpoints where no key differs are left out.
+ * entry to an object in one baseline and the n-th to that object in the other. Pairing per object keeps two objects
+ * on one endpoint, such as two Vercel Blob puts that reach the provider in another order, from being compared with
+ * each other. Entries that name no object, and entries whose object only one baseline writes (an id derived from the
+ * session or the call differs in every run), are paired per endpoint, in order. Endpoints where no key differs are
+ * left out.
  */
 export function volatileFieldsOf(first: LedgerEntry[], second: LedgerEntry[]): Record<string, string[]> {
-  const others = groupByObject(second);
+  const secondKeys = objectKeysOf(second);
+  const shared = new Set([...objectKeysOf(first)].filter((key) => secondKeys.has(key)));
+  const others = groupForPairing(second, shared);
   const volatile = new Map<string, string[]>();
-  for (const [key, entries] of groupByObject(first)) {
+  for (const [key, entries] of groupForPairing(first, shared)) {
     const partners = others.get(key) ?? [];
     entries.forEach((entry, index) => {
       const partner = partners[index];
@@ -182,7 +193,7 @@ function applied(entry: LedgerEntry): boolean {
 
 /**
  * The entries with every repeated write to one object that changed only fields varying between the baselines
- * turned into a benign repeat (`MASKED_REPEAT`): an HTTP PUT or DELETE that changed state, after an earlier applied
+ * turned into a benign repeat (`MASKED_REPEAT`): an HTTP PUT, PATCH or DELETE that changed state, after an earlier applied
  * entry to the same object whose body is the same once the endpoint's `volatile` keys are left out of both. Only a
  * write whose object the fake provider names (`object`) can be masked: a write it does not name, such as one a
  * fixture answered, gives no ground to assume an overwrite and stays a state change. The order is kept and the input

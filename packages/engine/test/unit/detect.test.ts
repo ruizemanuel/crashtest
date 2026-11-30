@@ -562,7 +562,7 @@ const PROFILE_DELETE = "DELETE api.acme-store.test/v1/profiles/:id";
  * A state-changing write to the profile of customer 42, with `object` set as the fake provider sets it: the
  * generic slot for a PUT, PATCH or DELETE, nothing for a POST.
  */
-function profileWrite(method: "PUT" | "POST" | "DELETE", body: unknown, partial: Partial<LedgerEntry> = {}): LedgerEntry {
+function profileWrite(method: "PUT" | "POST" | "PATCH" | "DELETE", body: unknown, partial: Partial<LedgerEntry> = {}): LedgerEntry {
   const object = method === "POST" ? {} : { object: `${method} api.acme-store.test/v1/profiles/42` };
   return entry({ method, url: PROFILE_URL, endpoint: `${method} api.acme-store.test/v1/profiles/:id`, ...object, body, ...partial });
 }
@@ -881,4 +881,33 @@ test("entries that are already benign or not state changes are left as they are"
     entry({ ...profileFile, body: { name: "Ada", updatedAt: "2" } }),
   ];
   assert.deepEqual(maskRepeats(ledger, volatile), { entries: ledger, maskedFields: [], rewordedFields: [] });
+});
+
+test("a PATCH repeat that differs only in varying fields or reworded text is benign", () => {
+  const PATCH = "PATCH api.acme-store.test/v1/profiles/:id";
+  const volatile = { [PATCH]: ["updatedAt"] };
+  const masked = maskRepeats([profileWrite("PATCH", { done: true, updatedAt: "1" }), profileWrite("PATCH", { done: true, updatedAt: "2" })], volatile);
+  assert.equal(masked.entries[1]?.benign, MASKED_REPEAT);
+  const reworded = maskRepeats([profileWrite("PATCH", { note: "Call back" }), profileWrite("PATCH", { note: "Call back (rewritten 1)" })], {});
+  assert.equal(reworded.entries[1]?.benign, REWORDED_REPEAT);
+});
+
+test("baselines that write different objects on one endpoint learn its volatile fields in order", () => {
+  const NOTE_PUT = "PUT api.acme-store.test/v1/notes/:id";
+  const note = (id: string, updatedAt: string): LedgerEntry =>
+    entry({
+      method: "PUT",
+      url: `https://api.acme-store.test/v1/notes/${id}`,
+      endpoint: NOTE_PUT,
+      object: `PUT api.acme-store.test/v1/notes/${id}`,
+      body: { text: "hi", updatedAt },
+    });
+  assert.deepEqual(volatileFieldsOf([note("note-a", "1")], [note("note-b", "2")]), { [NOTE_PUT]: ["updatedAt"] });
+
+  const facts = baselineFacts("naive", naive({ ledger: [note("note-a", "1")] }), naive({ cellId: "baseline-2", ledger: [note("note-b", "2")] }), {});
+  assert.ok(facts.ok);
+  // The stable replay writes the same object again with another timestamp: an overwrite, not a duplicate.
+  const v = analyzeCell(cellOf("post-effect-fast-stable"), crashRun({ ledger: [note("note-c", "3"), note("note-c", "4")] }), facts, {});
+  assert.equal(v.kind, "clean");
+  assert.deepEqual(v.maskedFields, ["updatedAt"]);
 });
