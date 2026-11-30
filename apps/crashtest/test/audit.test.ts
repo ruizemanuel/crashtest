@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { auditTarget, errorLine, laneSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
+import { allowedOwners, engineRef } from "../agent/lib/config.ts";
+import { LabInputError } from "../agent/lib/lab.ts";
+
+const GITHUB = { attributes: { repository: "ruizemanuel/crashtest", user_login: "ruizemanuel" } };
+
+test("auditTarget takes the repository from GitHub auth and refuses a different input", () => {
+  assert.deepEqual(auditTarget({ appDir: "examples/acme-support" }, GITHUB), { repository: "ruizemanuel/crashtest", ref: null, appDir: "examples/acme-support" });
+  assert.deepEqual(auditTarget({ repository: "RuizEmanuel/Crashtest", ref: "main" }, GITHUB), { repository: "ruizemanuel/crashtest", ref: "main", appDir: "." });
+  assert.throws(() => auditTarget({ repository: "someone/else" }, GITHUB), LabInputError);
+  assert.throws(() => auditTarget({ appDir: "../x" }, GITHUB), LabInputError);
+  assert.throws(() => auditTarget({ ref: "$(id)" }, GITHUB), LabInputError);
+});
+
+test("auditTarget requires a repository off GitHub and defaults appDir to .", () => {
+  assert.throws(() => auditTarget({}, undefined), (err: unknown) => err instanceof LabInputError && /repository/.test(err.message));
+  assert.throws(() => auditTarget({}, { attributes: {} }), LabInputError);
+  assert.deepEqual(auditTarget({ repository: "o/r" }, { attributes: {} }), { repository: "o/r", ref: null, appDir: "." });
+  assert.throws(() => auditTarget({ repository: "o/r;x" }, undefined), LabInputError);
+});
+
+test("selectTools keeps plan order, refuses unknown names and more than 8", () => {
+  const planned = ["a", "b", "c", "d"];
+  assert.deepEqual(selectTools(planned, undefined), planned);
+  assert.deepEqual(selectTools(planned, []), planned);
+  assert.deepEqual(selectTools(planned, ["c", "a"]), ["a", "c"]);
+  assert.throws(() => selectTools(planned, ["a", "zz"]), (err: unknown) => err instanceof LabInputError && /zz/.test(err.message) && /a, b, c, d/.test(err.message));
+  const nine = Array.from({ length: 9 }, (_, i) => `t${i}`);
+  assert.throws(() => selectTools(nine, undefined), (err: unknown) => err instanceof LabInputError && /at most 8 tools per audit/.test(err.message));
+  assert.deepEqual(selectTools(nine, nine.slice(0, 8)), nine.slice(0, 8));
+});
+
+test("laneSummary keeps stars, na reason, summary and runs", () => {
+  const rated: LaneJson = { tool: "refund_payment", rating: { stars: 1, summary: "Charges twice after a crash." }, runs: 10 };
+  assert.deepEqual(laneSummary(rated), { tool: "refund_payment", stars: 1, na: null, summary: "Charges twice after a crash.", runs: 10 });
+  const na = { tool: "lookup_order", rating: { stars: null, na: { reason: "no-effect" }, summary: "No effect." }, runs: 2, wallMs: 9000 } as LaneJson;
+  assert.deepEqual(laneSummary(na), { tool: "lookup_order", stars: null, na: "no-effect", summary: "No effect.", runs: 2 });
+});
+
+test("errorLine picks the crashtest error, else the last line, cut to 300 chars", () => {
+  assert.equal(errorLine("[crashtest] a baseline-1\ncrashtest: tool \"x\" cannot run: not discovered\n"), 'crashtest: tool "x" cannot run: not discovered');
+  assert.equal(errorLine("npm warn x\nERR_PNPM_OUTDATED_LOCKFILE  Cannot install\n\n"), "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install");
+  assert.equal(errorLine(""), "no error output");
+  assert.equal(errorLine("x".repeat(400)).length, 300);
+});
+
+test("engineRef requires 40 hex chars and falls back to VERCEL_GIT_COMMIT_SHA", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const other = "fedcba9876543210fedcba9876543210fedcba98";
+  assert.equal(engineRef({ CRASHTEST_ENGINE_REF: sha, VERCEL_GIT_COMMIT_SHA: other }), sha);
+  assert.equal(engineRef({ VERCEL_GIT_COMMIT_SHA: other }), other);
+  assert.throws(() => engineRef({}), /CRASHTEST_ENGINE_REF is not set/);
+  assert.throws(() => engineRef({ CRASHTEST_ENGINE_REF: "main" }), /40/);
+  assert.throws(() => engineRef({ CRASHTEST_ENGINE_REF: sha.toUpperCase() }), /40/);
+});
+
+test("allowedOwners splits, trims and lowercases", () => {
+  assert.deepEqual(allowedOwners({ CRASHTEST_ALLOWED_OWNERS: " RuizEmanuel, acme ,,  " }), ["ruizemanuel", "acme"]);
+  assert.deepEqual(allowedOwners({ CRASHTEST_ALLOWED_OWNERS: "" }), []);
+  assert.deepEqual(allowedOwners({}), []);
+});

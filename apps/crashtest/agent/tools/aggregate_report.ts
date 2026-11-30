@@ -1,0 +1,32 @@
+import { defineWorkflowTool } from "eve/tools";
+import { sleep } from "eve/workflow";
+import { z } from "zod";
+import { jobState, readReport, startReportJob, stopLab } from "../lib/lab-steps.ts";
+
+export default defineWorkflowTool({
+  description:
+    "Build the audit's report from the lanes that ran, after the last run_lane. Returns the report in Markdown, the " +
+    "agent rating and the tools rated below 4 stars, then stops the lab (its files stay for a fix).",
+  inputSchema: z.object({
+    auditId: z.string().describe("The auditId plan_audit returned."),
+  }),
+  async execute({ auditId }) {
+    "use workflow";
+    const started = await startReportJob(auditId);
+    if (!started.ok) return { error: started.error };
+    let report = await jobState(auditId, "report");
+    for (let i = 0; i < 20 && "state" in report && report.state === "running"; i += 1) {
+      await sleep("15s");
+      report = await jobState(auditId, "report");
+    }
+    if (!("state" in report)) return { error: report.error };
+    if (report.state === "failed") return { error: `crashtest report failed: ${report.error}` };
+    if (report.state !== "done") return { error: "crashtest report did not finish in 5 minutes" };
+
+    const result = await readReport(auditId);
+    if (!result.ok) return { error: result.error };
+    await stopLab(auditId);
+    const { ok: _ok, ...output } = result;
+    return output;
+  },
+});
