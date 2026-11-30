@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../agent/lib/github.ts";
+import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker } from "../agent/lib/github.ts";
 
 const START: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null } = { mentioned: true, senderType: "User", owner: "ruizemanuel", allowed: ["ruizemanuel"], permission: "write" };
 
@@ -64,4 +64,25 @@ test("only the bot's own comments count for a marker", () => {
   assert.equal(hasMarker(botBodies([{ user: { login: bot }, body: `${marker}\n## r` }], bot), marker), true);
   assert.equal(hasMarker(botBodies([{ user: { login: "EVE-CRASHTEST[bot]" }, body: marker }], bot), marker), true);
   assert.deepEqual(botBodies([{ user: null, body: marker }, { user: { login: bot }, body: 5 }, null, "x"], bot), []);
+});
+
+test("a report that misses planned tools says so under its agent rating", () => {
+  const output = { auditId: "a0123456789ab", markdown: "## r", agent: { stars: 5, evaluated: 1, total: 1 }, planned: 2, coverage: "1 of 2 planned tools evaluated" };
+  const coverage = reportCoverage(output);
+  assert.deepEqual(coverage, { planned: 2, total: 1, text: "1 of 2 planned tools evaluated" });
+  assert.equal(reportCoverage({ ...output, planned: 1 }), undefined, "every planned tool has a lane");
+  assert.equal(reportCoverage({ auditId: "a0123456789ab", markdown: "## r" }), undefined, "an output without coverage");
+  assert.equal(reportCoverage({ ...output, coverage: 5 }), undefined);
+
+  const markdown = "## Crashtest report\n\nIn lab: 6 cells\n\n**Agent rating: ★★★★★ (5/5)** · 1 of 1 tools evaluated\n\n### What already holds up\n";
+  assert.equal(
+    reportComment("a0123456789ab", markdown, coverage),
+    `${reportMarker("a0123456789ab")}\n## Crashtest report\n\nIn lab: 6 cells\n\n**Agent rating: ★★★★★ (5/5)** · 1 of 1 tools evaluated\n\n**Coverage:** 1 of 2 planned tools evaluated; a planned tool without a lane is not in this report.\n\n### What already holds up\n`,
+  );
+  assert.equal(
+    reportComment("a0123456789ab", "## r\n", coverage),
+    `${reportMarker("a0123456789ab")}\n## r\n\n**Coverage:** 1 of 2 planned tools evaluated; a planned tool without a lane is not in this report.\n`,
+    "no rating line: the coverage goes at the end",
+  );
+  assert.equal(reportComment("a0123456789ab", markdown, undefined), `${reportMarker("a0123456789ab")}\n${markdown}`);
 });

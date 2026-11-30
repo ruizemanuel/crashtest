@@ -28,9 +28,32 @@ export function reportMarker(auditId: string): string {
   return `<!-- crashtest:report:${auditId} -->`;
 }
 
-/** The report comment: the marker, a newline, then the engine's Markdown unchanged. */
-export function reportComment(auditId: string, markdown: string): string {
-  return `${reportMarker(auditId)}\n${markdown}`;
+export type ReportCoverage = { planned: number; total: number; text: string };
+
+/**
+ * aggregate_report's coverage when the plan found tools that have no lane in the report (a failed lane, or a tool
+ * left out of the request): the engine's Markdown counts only the lanes it has, so it would look complete.
+ */
+export function reportCoverage(output: unknown): ReportCoverage | undefined {
+  const o = (output ?? {}) as { planned?: unknown; coverage?: unknown; agent?: { total?: unknown } | null };
+  const total = o.agent?.total;
+  if (typeof o.planned !== "number" || typeof o.coverage !== "string" || typeof total !== "number" || o.planned <= total) return undefined;
+  return { planned: o.planned, total, text: o.coverage };
+}
+
+/**
+ * The report comment: the marker, a newline, then the engine's Markdown unchanged, except that a report missing
+ * planned tools gets a coverage line right after its agent rating line (or at the end when it has none).
+ */
+export function reportComment(auditId: string, markdown: string, coverage?: ReportCoverage): string {
+  if (coverage === undefined) return `${reportMarker(auditId)}\n${markdown}`;
+  const line = `**Coverage:** ${coverage.text}; a planned tool without a lane is not in this report.`;
+  const rating = /^\*\*Agent rating:.*$/m.exec(markdown);
+  const body =
+    rating === null
+      ? `${markdown.replace(/\n*$/, "")}\n\n${line}\n`
+      : `${markdown.slice(0, rating.index + rating[0].length)}\n\n${line}${markdown.slice(rating.index + rating[0].length)}`;
+  return `${reportMarker(auditId)}\n${body}`;
 }
 
 /**

@@ -6,7 +6,7 @@ import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
 import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportMarker } from "../lib/github.ts";
+import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker } from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
 /** The App's comments are written by this login. */
@@ -126,7 +126,7 @@ export default githubChannel({
       if (!isReportOutput(output)) return;
       const marker = reportMarker(output.auditId);
       if (hasMarker(await threadBodies(ctx.channel), marker)) return;
-      await ctx.channel.thread.post(reportComment(output.auditId, output.markdown));
+      await ctx.channel.thread.post(reportComment(output.auditId, output.markdown, reportCoverage(output)));
     },
   },
 });
