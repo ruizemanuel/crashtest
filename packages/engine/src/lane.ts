@@ -75,9 +75,14 @@ export async function runLane(o: LaneOptions): Promise<LaneResult> {
     o.onProgress?.(`[crashtest] ${tool.name} ${cellLabel(cell.id, approval)} -> ${outcome} (${effects} effects, ${seconds(result)}s)`);
   const runBaseline = async (id: "baseline-1" | "baseline-2"): Promise<RunSummary> => {
     const cell = baselineCell(id);
-    const result = await execute(cell, 1);
-    report(cell, false, result.turnOutcome, String(mutatingEntries(result, config).filter((entry) => entry.stateChange).length), result);
-    return result;
+    const run = async (attempt: number): Promise<RunSummary> => {
+      const result = await execute(cell, attempt);
+      report(cell, false, result.turnOutcome, String(mutatingEntries(result, config).filter((entry) => entry.stateChange).length), result);
+      return result;
+    };
+    // A dev server that did not take the session says nothing about the tool (a cold start): run it once more.
+    const first = await run(1);
+    return first.turnOutcome === "startup-failed" ? run(2) : first;
   };
 
   const b1 = await runBaseline("baseline-1");

@@ -15,7 +15,8 @@ type Outcome =
   | "clean" // a crash run with exactly the expected effect
   | "dup" // a crash run whose effect happened twice
   | "phantom" // a crash run whose effect happened once but the model got an error
-  | "invalid"; // a crash run that timed out
+  | "invalid" // a crash run that timed out
+  | "startup"; // a baseline whose dev server never took the session
 
 const LAB: Lab = { appDir: "/app", outDir: "/app/.crashtest", labDir: "/app/.crashtest/lab", eveBin: "eve", eveVersion: "1.5.0" };
 
@@ -57,6 +58,8 @@ function runOf(o: RunCellOptions, outcome: Outcome, approvals = 0): RunSummary {
       return summary({ ...base, calls: [call({ tool: o.tool.name, outcome: "failed", error: { message: "gateway timeout" } })], ledger: [entry()] });
     case "invalid":
       return summary({ ...base, turnOutcome: "timeout" });
+    case "startup":
+      return summary({ ...base, turnOutcome: "startup-failed", calls: [], ledger: [] });
   }
 }
 
@@ -356,4 +359,24 @@ test("without onProgress the runner gets none either", async () => {
   const fake = fakeRunner();
   await lane(fake);
   assert.ok(fake.seen.every((o) => o.onProgress === undefined));
+});
+
+test("a baseline that failed to start runs once more and the second run counts", async () => {
+  const fake = fakeRunner({ "baseline-1": ["startup", "effect"] });
+  const lines: string[] = [];
+  const result = await lane(fake, { onProgress: (line) => lines.push(line) });
+  assert.deepEqual(fake.attemptsOf("baseline-1"), [1, 2]);
+  assert.equal(result.runs, 7);
+  assert.equal(result.rating.stars, 5);
+  const failed = lines.findIndex((line) => line.includes("naive baseline 1 -> startup-failed"));
+  const completed = lines.findIndex((line) => line.includes("naive baseline 1 -> completed"));
+  assert.ok(failed >= 0 && completed > failed, lines.join(" | "));
+});
+
+test("a baseline that fails to start twice is not evaluated", async () => {
+  const fake = fakeRunner({ "baseline-1": ["startup", "startup"] });
+  const result = await lane(fake);
+  assert.deepEqual(fake.attemptsOf("baseline-1"), [1, 2]);
+  assert.equal(result.rating.na?.reason, "baseline-failed");
+  assert.deepEqual(fake.ids().filter((id) => !id.startsWith("baseline")), []);
 });

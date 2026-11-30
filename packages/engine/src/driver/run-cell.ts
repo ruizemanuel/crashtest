@@ -41,6 +41,8 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const POLL_MS = 1000;
 const HEALTH_TIMEOUT_MS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Creating the session can wait longer: a cold dev server compiles the agent on its first request. */
+export const SESSION_CREATE_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 200;
 const EXIT_WAIT_MS = 5000;
 const PORT_RELEASE_MS = 5000;
@@ -303,7 +305,7 @@ function monitorFor(ctx: CellContext, child: ChildProcess): HealthMonitor {
 }
 
 async function createSession(ctx: CellContext, message: string): Promise<string | { problem: string }> {
-  const signal = timeoutSignal(ctx, REQUEST_TIMEOUT_MS);
+  const signal = timeoutSignal(ctx, SESSION_CREATE_TIMEOUT_MS);
   if (signal === null) return { problem: "no time left to create the session" };
   try {
     const res = await fetch(`${ctx.base}/eve/v1/session`, {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { freePort } from "../../src/driver/ports.ts";
-import { answerApproval, readSessionStream, runCell } from "../../src/driver/run-cell.ts";
+import { SESSION_CREATE_TIMEOUT_MS, answerApproval, readSessionStream, runCell } from "../../src/driver/run-cell.ts";
 import type { Lab } from "../../src/lab.ts";
 
 /** A local HTTP server answering with `handler`; closed after the test. Returns its base URL. */
@@ -178,4 +178,9 @@ test("runCell reports the last rejected approval answer when the turn does not s
   assert.equal(summary.approvals, 0);
   assert.match(summary.error ?? "", /did not settle within 4 s/);
   assert.match(summary.error ?? "", /req_1.*HTTP 400 \{"error":"unknown_option"\}/);
+});
+
+test("creating a session waits 30 s, longer than the other requests", () => {
+  // A cold dev server compiles the agent on its first request; 10 s was not always enough.
+  assert.equal(SESSION_CREATE_TIMEOUT_MS, 30_000);
 });
