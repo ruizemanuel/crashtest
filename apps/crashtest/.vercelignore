@@ -1,0 +1,6 @@
+.eve/
+.env*
+.vercel/
+node_modules/
+scripts/
+test/
