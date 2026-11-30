@@ -14,22 +14,42 @@ function isNotFound(err: unknown): boolean {
   return status === 404;
 }
 
-function box(sandbox: Sandbox): LabBox {
+/**
+ * Prints the directory of the git clone. A git source is cloned into a directory of the sandbox's home (on
+ * `vercel/sandbox/node:24`: `/vercel/<repo>`), while commands and relative paths start in the home itself.
+ */
+export const FIND_CLONE = 'for d in "$HOME"/*/; do if [ -d "$d.git" ]; then cd "$d" && pwd && exit 0; fi; done; exit 1';
+
+/** A lab box whose commands and paths are relative to the clone's directory, which it looks up once. */
+export function labBoxOf(sandbox: Sandbox): LabBox {
+  let root: Promise<string> | undefined;
+  const clone = (): Promise<string> => {
+    root ??= (async () => {
+      const found = await sandbox.runCommand({ cmd: "bash", args: ["-lc", FIND_CLONE] });
+      const dir = (await found.stdout()).trim();
+      if (found.exitCode !== 0 || dir === "") throw new Error(`the lab ${sandbox.name} has no git clone in its home directory`);
+      return dir;
+    })().catch((err: unknown) => {
+      root = undefined;
+      throw err;
+    });
+    return root;
+  };
   return {
     name: sandbox.name,
     async run(command) {
-      const done = await sandbox.runCommand({ cmd: "bash", args: ["-lc", command] });
+      const done = await sandbox.runCommand({ cmd: "bash", args: ["-lc", command], cwd: await clone() });
       return { exitCode: done.exitCode, stdout: await done.stdout(), stderr: await done.stderr() };
     },
     async runDetached(command) {
-      await sandbox.runCommand({ cmd: "bash", args: ["-lc", command], detached: true });
+      await sandbox.runCommand({ cmd: "bash", args: ["-lc", command], cwd: await clone(), detached: true });
     },
     async readText(path) {
-      const buffer = await sandbox.readFileToBuffer({ path });
+      const buffer = await sandbox.readFileToBuffer({ path: `${await clone()}/${path}` });
       return buffer === null ? null : buffer.toString("utf8");
     },
     async writeText(path, content) {
-      await sandbox.writeFiles([{ path, content }]);
+      await sandbox.writeFiles([{ path: `${await clone()}/${path}`, content }]);
     },
     async setNetworkPolicy(policy) {
       await sandbox.updateNetworkPolicy(policy);
@@ -48,7 +68,7 @@ export function vercelLabClient(): LabClient {
     async find(name) {
       const { Sandbox } = await import("@vercel/sandbox");
       try {
-        return box(await Sandbox.get({ name }));
+        return labBoxOf(await Sandbox.get({ name }));
       } catch (err) {
         if (isNotFound(err)) return null;
         throw err;
@@ -65,7 +85,7 @@ export function vercelLabClient(): LabClient {
         persistent: true,
         networkPolicy: spec.networkPolicy,
       });
-      return box(sandbox);
+      return labBoxOf(sandbox);
     },
   };
 }
