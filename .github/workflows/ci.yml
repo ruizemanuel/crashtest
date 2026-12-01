@@ -1,11 +1,18 @@
 name: CI
 
+# Pull requests run once (`pull_request`); `main` runs again after a merge as a safety net.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -31,11 +38,46 @@ jobs:
       - run: pnpm --filter crashtest test
       - run: pnpm --filter eve-crashtest test:e2e:smoke
 
-  e2e-full:
-    name: e2e (full, ubuntu-latest)
-    needs: test
+  # Whether the change can move an e2e result: the engine, the examples, the dependencies or CI itself. When the base
+  # commit is unknown (a new branch, a force push), everything runs.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "base unknown: running e2e"
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE" HEAD)
+          echo "$changed"
+          if echo "$changed" | grep -qE '^(packages/engine/|examples/|\.github/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)'; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The full e2e regression, in two shards that run next to the tests: the acme example, and every other e2e file.
+  e2e:
+    name: e2e (${{ matrix.shard }}, ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [acme, zoo]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -44,13 +86,24 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter eve-crashtest test:e2e
+      - name: Run the ${{ matrix.shard }} shard
+        working-directory: packages/engine
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = acme ]; then
+            files=test/e2e/acme.test.ts
+          else
+            files=$(ls test/e2e/*.test.ts | grep -v '/acme\.test\.ts$')
+          fi
+          echo "$files"
+          node --test --test-concurrency=1 $files
       - name: Upload crash-test run logs
         # A job cancelled by its timeout is not a failure, and its runs are the ones worth reading.
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: crashtest-runs
+          name: crashtest-runs-${{ matrix.shard }}
           path: |
             packages/engine/test/fixtures/zoo/.crashtest/runs/**
             examples/acme-support/.crashtest/e2e-copy/.crashtest/runs/**
