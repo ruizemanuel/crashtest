@@ -288,3 +288,50 @@ export async function startCrashtestJob(box: LabBox, spec: LabSpec, job: string,
   await seal(box);
   await startJob(box, job, crashtestCommand(spec, args), lock);
 }
+
+/** A retry's config is JSON text of at most this many characters. */
+const RETRY_CONFIG_MAX = 20_000;
+
+/** The latest lane job of a tool: its second retry, else its first, else the lane itself. */
+export async function latestLaneJob(box: LabBox, tool: string): Promise<string> {
+  for (const job of [`lane-${tool}-r2`, `lane-${tool}-r1`]) {
+    if ((await box.readText(jobPath(job, "started"))) !== null) return job;
+  }
+  return `lane-${tool}`;
+}
+
+/**
+ * Starts a retry of a tool's lane with a config of its own: job `lane-<tool>-r<n>` for the first of 1 and 2 not
+ * started yet, reading `.ct/config-<tool>-r<n>.json`. The engine checks the config when the job loads it, so an
+ * invalid one fails the job (and uses the attempt). A started retry with the same config is returned again, so a
+ * replayed step does not use the second attempt.
+ */
+export async function startRetryLane(box: LabBox, spec: LabSpec, tool: string, config: string, slots: number): Promise<{ job: string; attempt: 1 | 2 } | { error: string }> {
+  try {
+    validateTool(tool);
+  } catch (err) {
+    if (err instanceof LabInputError) return { error: err.message };
+    throw err;
+  }
+  if (config.length > RETRY_CONFIG_MAX) return { error: `the config is ${config.length} characters long; at most 20,000` };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(config);
+  } catch {
+    return { error: "the config is not JSON" };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { error: "the config must be a JSON object" };
+  const text = `${JSON.stringify(parsed, null, 2)}\n`;
+  for (const attempt of [1, 2] as const) {
+    const job = `lane-${tool}-r${attempt}`;
+    const path = `.ct/config-${tool}-r${attempt}.json`;
+    if ((await box.readText(jobPath(job, "started"))) !== null) {
+      if ((await box.readText(path)) === text) return { job, attempt };
+      continue;
+    }
+    await box.writeText(path, text);
+    await startCrashtestJob(box, spec, job, ["lane", "--tool", tool, "--json", "--config", path], { slots });
+    return { job, attempt };
+  }
+  return { error: "this lane already used its two retries" };
+}

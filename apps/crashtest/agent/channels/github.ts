@@ -6,7 +6,24 @@ import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubHandle, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
 import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker, threadAttributes, threadState } from "../lib/github.ts";
+import {
+  answerComment,
+  answerMarker,
+  botBodies,
+  gateDecision,
+  hasMarker,
+  isAnswerOutput,
+  isQuestionOutput,
+  isReportOutput,
+  mentions,
+  questionComment,
+  questionMarker,
+  reportComment,
+  reportCoverage,
+  reportMarker,
+  threadAttributes,
+  threadState,
+} from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
 /** The App's comments are written by this login. */
@@ -122,12 +139,23 @@ export default githubChannel({
   },
   events: {
     // eve has no built-in handler for call.settled, so this replaces nothing. The event carries no tool name:
-    // aggregate_report's output is recognized by its shape.
+    // aggregate_report's, relay_question's, answer_lane's and open_fix_pr's outputs are recognized by their shape.
     async "call.settled"(event, ctx) {
       const { outcome, output } = event.data;
       if (outcome !== "completed") return;
       if (isFixPrOutput(output)) {
         await openFixPr(ctx.channel, output);
+        return;
+      }
+      // A lane's question and the person's answer are posted once each; their markers make the thread state.
+      if (isQuestionOutput(output)) {
+        if (hasMarker(await bodiesOf(ctx.channel), questionMarker(output.auditId, output.tool))) return;
+        await ctx.channel.thread.post(questionComment(output.auditId, output.tool, output.question));
+        return;
+      }
+      if (isAnswerOutput(output)) {
+        if (hasMarker(await bodiesOf(ctx.channel), answerMarker(output.auditId, output.tool))) return;
+        await ctx.channel.thread.post(answerComment(output.auditId, output.tool, output.skipped));
         return;
       }
       if (!isReportOutput(output)) return;

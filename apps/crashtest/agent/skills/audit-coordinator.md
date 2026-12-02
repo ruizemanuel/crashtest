@@ -57,6 +57,15 @@ A message that says the lanes of an audit are done (it comes from Crashtest's bo
   4. for each entry of `failedLanes`, one line: `` `<tool>`: the lane failed (<error>). ``
 - Outside GitHub, first give the `markdown` exactly as returned, then the same lines.
 
+### A lane's question (board mode)
+
+- A message that says the lane of a tool in an audit is blocked on a question (it comes from Crashtest's board, not
+  from a person): call `relay_question` with that `auditId` and tool. The question is posted for you as its own
+  comment. Reply in one line: `Waiting for an answer above.`
+- A request `answer <tool> <text>`: call `answer_lane` with the tool and the text as `answer`, exactly as the person
+  wrote it. A request `skip <tool>`: call `answer_lane` with the tool and `skip: true`. Then reply in one line: the
+  lane runs again with the answer, or stays not evaluated. On `error`, reply with it in one line.
+
 ## 6. Fix, when the person asks for it
 
 A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a fix of the last audit.

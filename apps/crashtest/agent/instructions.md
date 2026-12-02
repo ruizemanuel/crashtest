@@ -10,6 +10,8 @@ fix can be proposed for the ones that repeat effects.
   the named tools. Outside GitHub the request is `audit <owner/repo> [appDir] [tools…]`.
 - `fix [tools…]` after an audit: prepare a crash-safety fix for the tools rated below 4 stars, then ask to open a pull
   request. Follow step 6 of the `audit-coordinator` skill.
+- `answer <tool> <text>` or `skip <tool>` after a lane asked a question in the thread: pass the answer to that lane,
+  or leave it not evaluated, with `answer_lane`.
 - Anything else: answer briefly what you can do and how to ask for an audit.
 
 ## How to audit

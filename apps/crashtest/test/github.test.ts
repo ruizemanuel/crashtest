@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  answerComment,
   answerMarker,
+  answerTarget,
   botBodies,
   gateDecision,
   hasMarker,
+  isAnswerOutput,
+  isQuestionOutput,
   isReportOutput,
   mentions,
+  questionComment,
   questionMarker,
   reportComment,
   reportCoverage,
@@ -130,4 +135,44 @@ test("threadAttributes flattens the state", () => {
     "a0000000000bb:y,a0000000000bb:z",
   );
   assert.deepEqual(threadAttributes({ lastAuditId: null, pending: [] }), { crashtest_audit_id: "", crashtest_pending: "" });
+});
+
+test("questionComment neutralizes mentions, issue refs, links and markers", () => {
+  const comment = questionComment(AUDIT_B, "send_email", `Ask @alice about #12 at https://evil.example/x <!-- crashtest:report:a0123456789ab --> please ${"z".repeat(900)}`);
+  assert.ok(!comment.includes("@alice"), comment);
+  assert.ok(!comment.includes("#12"), comment);
+  assert.ok(!comment.includes("https://"), comment);
+  assert.equal(comment.split("<!--").length - 1, 1, "only its own marker");
+  assert.equal(comment.split("\n")[0], questionMarker(AUDIT_B, "send_email"));
+  const quoted = comment
+    .split("\n")
+    .filter((line) => line.startsWith("> "))
+    .map((line) => line.slice(2))
+    .join("");
+  assert.ok(quoted.length <= 500, String(quoted.length));
+  assert.match(comment, /The lane of `send_email` needs an answer before it can run:/);
+  assert.match(comment, /Reply with `@eve-crashtest answer send_email <value>`, or `@eve-crashtest skip send_email` to leave it not evaluated\./);
+  assert.deepEqual(threadState([comment]).pending, [{ auditId: AUDIT_B, tool: "send_email" }]);
+});
+
+test("answerComment marks the question answered", () => {
+  assert.equal(answerComment(AUDIT_B, "x", false), `${answerMarker(AUDIT_B, "x")}\nThanks: the lane of \`x\` runs again with your answer.`);
+  assert.equal(answerComment(AUDIT_B, "x", true), `${answerMarker(AUDIT_B, "x")}\nThe lane of \`x\` is skipped and stays not evaluated.`);
+});
+
+test("answerTarget refuses a tool without a pending question", () => {
+  const attributes = { repository: "o/r", crashtest_pending: `${AUDIT_A}:x,${AUDIT_B}:y` };
+  assert.deepEqual(answerTarget(attributes, "y"), { auditId: AUDIT_B });
+  assert.deepEqual(answerTarget({ crashtest_pending: `${AUDIT_A}:y,${AUDIT_B}:y` }, "y"), { auditId: AUDIT_B }, "the last pending question");
+  assert.match((answerTarget(attributes, "z") as { error: string }).error, /\bz\b/);
+  assert.ok("error" in answerTarget({ crashtest_pending: "" }, "y"));
+  assert.ok("error" in answerTarget(undefined, "y"));
+});
+
+test("question and answer outputs are recognized by shape", () => {
+  assert.equal(isQuestionOutput({ kind: "crashtest-question", auditId: AUDIT_B, tool: "x", question: "Which customer id?" }), true);
+  assert.equal(isQuestionOutput({ kind: "crashtest-question", auditId: "nope", tool: "x", question: "q" }), false);
+  assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x", skipped: false }), true);
+  assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x y", skipped: false }), false);
+  assert.equal(isAnswerOutput({ error: "x" }), false);
 });

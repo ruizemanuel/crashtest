@@ -126,13 +126,45 @@ export async function startLaneJob(auditId: string, tool: string): Promise<{ ok:
   return { ok: true };
 }
 
+/** Starts a retry of a tool's lane with the worker's config, which may change only what makes the baseline run. */
+export async function startRetryJob(auditId: string, tool: string, config: string): Promise<{ ok: true; job: string; attempt: 1 | 2 } | Failure> {
+  "use step";
+  const lab = await labOf(auditId);
+  if ("ok" in lab) return lab;
+  const { laneSlots, startRetryLane } = await import("./lab.ts");
+  const { retryConfigError } = await import("./board.ts");
+  const plan = await savedPlan(lab.box);
+  if (plan === null) return { ok: false, error: `audit ${auditId} has no plan yet: run plan_audit first` };
+  if (!plan.tools.includes(tool)) return { ok: false, error: `${tool} is not in this audit's plan` };
+  let retry: unknown = null;
+  try {
+    retry = JSON.parse(config);
+  } catch {
+    // startRetryLane answers text that is not JSON.
+  }
+  if (retry !== null) {
+    let repo: unknown = {};
+    try {
+      repo = JSON.parse((await lab.box.readText(`${lab.spec.appDir}/crashtest.config.json`)) ?? "{}");
+    } catch {
+      repo = {};
+    }
+    const refused = retryConfigError(repo, retry);
+    if (refused !== null) return { ok: false, error: refused };
+  }
+  const started = await startRetryLane(lab.box, lab.spec, tool, config, laneSlots());
+  if ("error" in started) return { ok: false, error: started.error };
+  return { ok: true, ...started };
+}
+
+/** The result of a tool's latest lane job: the lane, or its last retry. */
 export async function laneResult(auditId: string, tool: string): Promise<{ ok: true; tool: string; stars: number | null; na: string | null; summary: string; runs: number } | Failure> {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
-  const { jobStatus } = await import("./lab.ts");
+  const { jobStatus, latestLaneJob } = await import("./lab.ts");
   const { laneSummary } = await import("./audit.ts");
-  const status = await jobStatus(lab.box, `lane-${tool}`);
+  const status = await jobStatus(lab.box, await latestLaneJob(lab.box, tool));
   return { ok: true, ...laneSummary(JSON.parse(status.stdout ?? "")) };
 }
 
@@ -165,7 +197,7 @@ export async function readReport(auditId: string): Promise<
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { errorLine, failedLanesOf, reportRuns, reportSummary } = await import("./audit.ts");
-  const { jobStatus } = await import("./lab.ts");
+  const { jobStatus, latestLaneJob } = await import("./lab.ts");
   const dir = `${lab.spec.appDir}/.crashtest`;
   const markdown = await lab.box.readText(`${dir}/report.md`);
   const json = await lab.box.readText(`${dir}/report.json`);
@@ -175,7 +207,7 @@ export async function readReport(auditId: string): Promise<
   const tools = plan?.tools ?? [];
   const states: Record<string, { state: string; error?: string }> = {};
   for (const tool of tools) {
-    const status = await jobStatus(lab.box, `lane-${tool}`);
+    const status = await jobStatus(lab.box, await latestLaneJob(lab.box, tool));
     states[tool] = status.state === "failed" ? { state: "failed", error: errorLine(status.stderrTail ?? "") } : { state: status.state };
   }
   // The board's report hand-off reaches the coordinator in a later turn, so the lab conditions come with the report.

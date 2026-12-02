@@ -15,10 +15,32 @@ You hold one Crashtest task on the board. Its text ends with a fenced `ct` block
 ## 2. A lane
 
 1. Call `run_lane` with the `auditId` and the `tool`.
-2. When it returns a result, call `complete_task` with the result as compact JSON: `{"tool", "stars", "na", "runs"}`
-   with the values `run_lane` returned.
-3. When it returns `error`, call `complete_task` with `{"tool", "error"}`. Never call `fail_task` for a lane: the
+2. When it returns `na: "baseline-failed"`, follow "When the baseline failed" below.
+3. When it returns any other result, call `complete_task` with the result as compact JSON:
+   `{"tool", "stars", "na", "runs"}` with the values `run_lane` returned.
+4. When it returns `error`, call `complete_task` with `{"tool", "error"}`. Never call `fail_task` for a lane: the
    report waits for every lane to complete.
+
+### When the baseline failed
+
+The lane could not make the tool run once without a crash, so nothing was rated.
+
+1. Call `lane_context` with the `auditId` and the `tool`. It returns the tool's file, the baseline's error and the
+   repository's config.
+2. Write a whole config from that `config` that could make the baseline run: a scenario input for the tool, env
+   values or fixtures for what it calls. Change only `scenarios`, `env`, `fixtures` and `auth`; keep every other key
+   as it is. Call `retry_lane` once with the `auditId`, the `tool` and the config as JSON text.
+3. When `retry_lane` returns a result other than `na: "baseline-failed"`, call `complete_task` with it as in step 3
+   above.
+4. When the baseline still fails, call `block_task` with one concrete question for a person: a value, a scenario
+   input, or what the provider should answer. Never ask for a credential, a token or a secret. Then call
+   `notify_question` with the `auditId` and the `tool`, and end the turn with the question.
+5. When the turn resumes after the task is unblocked, call `lane_answer`.
+   - With `answer`: put it into the config, call `retry_lane` again, then call `complete_task` with its result as in
+     step 3 above (`baseline-failed` included).
+   - With `skip: true`: call `complete_task` with `{"tool", "na": "skipped by a person", "runs": 0}`.
+6. Whenever `lane_context`, `retry_lane`, `notify_question` or `lane_answer` returns `error`, call `complete_task`
+   with `{"tool", "error"}`.
 
 ## 3. A report
 

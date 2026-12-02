@@ -193,3 +193,58 @@ export function sameRepository(a: string, b: unknown): boolean {
 export function reportHandOffMessage(auditId: string): string {
   return `The lanes of audit ${auditId} are done. Call aggregate_report with auditId ${auditId}, then reply as step 5 of the audit-coordinator skill says.`;
 }
+
+/** What the board's lane task sends the GitHub thread when it blocks on a question. */
+export function questionHandOffMessage(auditId: string, tool: string): string {
+  return `The lane of ${tool} in audit ${auditId} is blocked on a question. Call relay_question with auditId ${auditId} and tool ${tool}.`;
+}
+
+const CONTEXT_MAX = 20_000;
+
+function cutText(text: string): string {
+  if (text.length <= CONTEXT_MAX) return text;
+  const note = `\n[cut at 20,000 characters of ${text.length}]`;
+  return `${text.slice(0, CONTEXT_MAX - note.length)}${note}`;
+}
+
+/**
+ * What a worker reads to make a failed baseline run: the tool's own file, the baseline's error and the repository's
+ * config, each at most 20,000 characters. Only a lane rated not evaluated because its baseline failed gets it.
+ */
+export function laneContextOf(
+  files: { source: string | null; config: string | null },
+  lane: { na: { reason: string; detail: string } | null },
+): { source: string; baselineError: string; config: string } | { error: string } {
+  if (lane.na?.reason !== "baseline-failed") return { error: "only a lane whose baseline failed gets a retry" };
+  if (files.source === null) return { error: "the tool's file is not at agent/tools/<tool>.ts" };
+  return { source: cutText(files.source), baselineError: lane.na.detail, config: cutText(files.config ?? "{}") };
+}
+
+/** The config keys that change a rating rather than whether the baseline runs. */
+const RATING_KEYS = ["identity", "effects", "waivers", "tools"] as const;
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(",")}}`;
+  }
+  return value === undefined ? "undefined" : JSON.stringify(value);
+}
+
+/**
+ * Why a retry's config may not run, or null: it may change the scenarios, env, fixtures and auth that make the
+ * baseline run, never the keys that change a rating. A worker reads target code, which could steer it to waive cells.
+ */
+export function retryConfigError(repo: unknown, retry: unknown): string | null {
+  const before = isRecord(repo) ? repo : {};
+  const after = isRecord(retry) ? retry : {};
+  for (const key of RATING_KEYS) {
+    if (canonical(before[key]) !== canonical(after[key])) {
+      return `a retry may not change "${key}", which changes the rating: keep it as in the repository's crashtest.config.json`;
+    }
+  }
+  return null;
+}

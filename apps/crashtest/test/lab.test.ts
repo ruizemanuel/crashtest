@@ -10,11 +10,13 @@ import {
   laneSlots,
   LabInputError,
   labSpecOf,
+  latestLaneJob,
   seal,
   setupScript,
   shellQuote,
   startCrashtestJob,
   startJob,
+  startRetryLane,
   validateAppDir,
   validateRef,
   validateRepository,
@@ -305,4 +307,35 @@ test("a job whose lab restarted before it finished is lost", async () => {
 
   box.finish("lane-a", 0, "ok");
   assert.equal((await jobStatus(box, "lane-a")).state, "done", "a finished job is done whatever the boot");
+});
+
+test("a retry job is sealed and uses its own config", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureLab(client, spec())) as MemoryBox;
+  box.finish("setup", 0);
+  assert.equal(await latestLaneJob(box, "x"), "lane-x");
+
+  assert.deepEqual(await startRetryLane(box, spec(), "x", '{"env":{"A":"1"}}', 2), { job: "lane-x-r1", attempt: 1 });
+  assert.deepEqual(JSON.parse(box.files.get(".ct/config-x-r1.json")!), { env: { A: "1" } });
+  const script = box.files.get(".ct/jobs/lane-x-r1.sh")!;
+  assert.ok(script.includes(`${CRASHTEST} 'lane' '--tool' 'x' '--json' '--config' '.ct/config-x-r1.json' --app`), script);
+  assert.match(script, /flock -s 9/);
+  assert.match(script, /for i in 1 2; do/);
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"']);
+  assert.equal(await latestLaneJob(box, "x"), "lane-x-r1");
+
+  assert.deepEqual(await startRetryLane(box, spec(), "x", "{}", 2), { job: "lane-x-r2", attempt: 2 });
+  assert.equal(await latestLaneJob(box, "x"), "lane-x-r2");
+  // A replayed step, with the same config, gets its own attempt back instead of using another.
+  assert.deepEqual(await startRetryLane(box, spec(), "x", "{ }", 2), { job: "lane-x-r2", attempt: 2 });
+  assert.deepEqual(await startRetryLane(box, spec(), "x", '{"env":{}}', 2), { error: "this lane already used its two retries" });
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"', '"deny-all"']);
+
+  // Text that is not a JSON object starts nothing.
+  for (const bad of ["[1]", "not json", "null", `{"env":"${"y".repeat(20_000)}"}`]) {
+    const result = await startRetryLane(box, spec(), "y", bad, 2);
+    assert.ok("error" in result, bad.slice(0, 20));
+  }
+  assert.equal(box.files.has(".ct/jobs/lane-y-r1.started"), false);
+  assert.equal(box.files.has(".ct/config-y-r1.json"), false);
 });

@@ -5,12 +5,15 @@ import {
   briefText,
   githubTargetOf,
   handOffKey,
+  laneContextOf,
   lanePlan,
   lanesMode,
   laneTaskResult,
   mayManageWatches,
   parseBrief,
+  questionHandOffMessage,
   reportHandOffMessage,
+  retryConfigError,
   sameRepository,
   type Brief,
   type GitHubTarget,
@@ -124,4 +127,37 @@ test("sameRepository compares owner/repo without case", () => {
   assert.equal(sameRepository("a/b", "a/c"), false);
   assert.equal(sameRepository("a/b", undefined), false);
   assert.equal(sameRepository("a/b", 7), false);
+});
+
+test("laneContextOf returns only the tool file, the baseline error and the config", () => {
+  const failed = { na: { reason: "baseline-failed", detail: "the baseline turn ended without calling send_email" } };
+  const context = laneContextOf({ source: "export default 1;\n", config: null }, failed);
+  assert.deepEqual(context, { source: "export default 1;\n", baselineError: "the baseline turn ended without calling send_email", config: "{}" });
+  const long = laneContextOf({ source: "x".repeat(30_000), config: '{"env":{}}' }, failed);
+  assert.ok("source" in long);
+  assert.ok(long.source.length <= 20_000, String(long.source.length));
+  assert.match(long.source, /cut at 20,000 characters/);
+  assert.equal(long.config, '{"env":{}}');
+  assert.ok("error" in laneContextOf({ source: "x", config: null }, { na: null }), "a rated lane is refused");
+  assert.ok("error" in laneContextOf({ source: "x", config: null }, { na: { reason: "no-effect", detail: "" } }), "only baseline-failed");
+  assert.ok("error" in laneContextOf({ source: null, config: null }, failed), "a missing tool file is refused");
+});
+
+test("questionHandOffMessage names the tool and audit", () => {
+  assert.equal(
+    questionHandOffMessage(AUDIT, "send_email"),
+    "The lane of send_email in audit a0123456789ab is blocked on a question. Call relay_question with auditId a0123456789ab and tool send_email.",
+  );
+});
+
+test("a retry config may change only what makes the baseline run", () => {
+  const repo = { identity: { send_email: ["to"] }, waivers: { "send_email/post-settle": "the provider dedupes" }, env: { A: "1" } };
+  assert.equal(retryConfigError(repo, { ...repo, env: { A: "2" }, scenarios: { send_email: { input: { to: "a@b.c" } } }, fixtures: [] }), null);
+  assert.equal(retryConfigError({}, { auth: { authenticator: "x", principalId: "p", principalType: "user" } }), null);
+  assert.match(retryConfigError(repo, { ...repo, waivers: { "send_email/post-effect-slow": "x" } }) ?? "", /waivers/);
+  assert.match(retryConfigError(repo, { env: { A: "1" }, waivers: repo.waivers }) ?? "", /identity/);
+  assert.match(retryConfigError({}, { effects: { ignore: ["GET *"] } }) ?? "", /effects/);
+  assert.match(retryConfigError({}, { tools: { exclude: ["send_email"] } }) ?? "", /tools/);
+  // Key order does not matter.
+  assert.equal(retryConfigError({ identity: { a: ["x"], b: ["y"] } }, { identity: { b: ["y"], a: ["x"] } }), null);
 });
