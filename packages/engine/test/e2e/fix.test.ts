@@ -47,3 +47,26 @@ test("fix: ledger-guard takes naive from 1 to 5 stars in the lab and leaves the 
   assert.equal(hashTree(zooDir, SOURCE_SKIP), source, "the zoo's own files are unchanged");
   for (const lab of ["lab", "lab-fix-upstream-key", "lab-fix-ledger-guard"]) assert.ok(!existsSync(join(outDir, lab)), `${lab} is removed`);
 });
+
+test("fix: ledger-guard guards the function inside a wrapped execute and takes wrapped_naive from 1 to 5 stars", E2E, async (t) => {
+  const source = hashTree(zooDir, SOURCE_SKIP);
+  const outcome = await fixTool({ appDir: zooDir, tool: "wrapped_naive", config: {}, onProgress: (line) => t.diagnostic(line) });
+  const detail = JSON.stringify({ ...outcome, candidates: outcome.candidates.map(({ files: _files, ...rest }) => rest), chosen: outcome.chosen?.strategy });
+
+  assert.equal(outcome.before.stars, 1, detail);
+  assert.equal(outcome.identitySource, "default");
+  assert.deepEqual(outcome.identity, ["to", "orderId"]);
+  const { chosen } = outcome;
+  assert.ok(chosen, detail);
+  assert.equal(chosen.strategy, "ledger-guard", detail);
+  assert.equal(chosen.after?.stars, 5, detail);
+  assert.deepEqual(chosen.format, { formatter: null, applied: false }, "the zoo declares no formatter");
+
+  const patch = readFileSync(join(outDir, "fix", "wrapped_naive.patch"), "utf8");
+  t.diagnostic(patch.split("\n").slice(0, 30).join("\n"));
+  assert.ok(patch.includes("withScope((input, ctx) =>"), "the wrapper stays outside and the arrow loses its async");
+  assert.ok(patch.includes("once(opKey(ctx, { orderId: input.orderId, to: input.to })"), "the key's fields are sorted");
+  assert.ok(patch.includes(`from "../lib/crashtest-idempotency.generated.ts"`), "the helper import follows the tool's .ts imports");
+
+  assert.equal(hashTree(zooDir, SOURCE_SKIP), source, "the zoo's own files are unchanged");
+});

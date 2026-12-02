@@ -35,6 +35,12 @@ test("zoo: smoke: naive rates 1 star", E2E, async (t) => {
   assert.equal(result.rating.stars, 1, detail);
 });
 
+test("zoo: wrapped_naive rates 1 star", E2E, async (t) => {
+  const { result, detail } = await lane(t, "wrapped_naive");
+  assert.equal(result.rating.stars, 1, detail);
+  assert.equal(result.rating.identitySource, "default", detail);
+});
+
 test("zoo: fs_effect rates 1 star, its effect being a file write", E2E, async (t) => {
   const { result, detail } = await lane(t, "fs_effect");
   assert.equal(result.rating.stars, 1, detail);

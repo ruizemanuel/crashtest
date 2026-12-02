@@ -28,6 +28,7 @@ test("smoke: discover the zoo", { timeout: 900_000 }, async () => {
     "session_auth",
     "strict_input",
     "upstream_key",
+    "wrapped_naive",
   ]);
   assert.equal(discovery.eve.version, "1.5.0"); assert.equal(discovery.eve.capabilities.replayNever, false);
   assert.deepEqual(Object.keys((tool(discovery, "naive").inputSchema as any).properties), ["to", "orderId", "text"]);

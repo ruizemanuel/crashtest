@@ -66,3 +66,42 @@ second record. That is the 3-star line of the rating.
 - **CI on macOS.** In one run, no hosted macOS runner picked up the job ("The job was not acquired by Runner"), so it
   was cancelled at 15 min and the e2e job was skipped. Re-running only the failed jobs (`gh run rerun <id> --failed`)
   passed.
+
+## `fix` for wrapped tools and strict repos (2026-12-02)
+
+What changed in `crashtest fix`, and why:
+
+- **A wrapped `execute`.** Many tools set `execute` to the result of a higher-order call, such as
+  `withAuth(async (input, ctx) => …)`, so the tool runs inside some scope. The codemods only knew a method, an arrow
+  function or a function expression, and refused such a tool. They now change the function the wrapper receives: the
+  one arrow function or function expression among the call's arguments, following nested calls. A wrapper with no
+  such function, or with more than one, is refused with a reason. What the wrapper does before it calls the function
+  stays outside the guard; the lane measures the result.
+- **Patches that pass a strict linter.** The fields of the op-key object are written in sorted order (the key does
+  not change: `opKey` already canonicalizes it). An arrow function becomes `(input, ctx) => once(…, async () => …)`,
+  without an `async` of its own; methods keep `return once(…);`.
+- **The helper is a generated file.** It is now `agent/lib/crashtest-idempotency.generated.ts`, a name that linters
+  and formatters commonly skip, and its exports are tagged `@public` for unused-export checkers. An app that already
+  has the helper under its earlier name keeps importing that one.
+- **The repo's own formatter.** After the codemod and before the type check and the lane, the edited tool file is
+  formatted with the formatter the app declares at its root (oxfmt, then biome, then prettier), on stdin with its
+  app-relative path. It runs only when the formatter is installed and the original file is already formatted with
+  it, so a patch never carries formatting changes that are not the fix's. A formatter that is missing, fails, takes
+  more than 30 s or returns text that does not parse leaves the file unformatted, and `fix` prints a `Format:` line
+  that says why.
+- **Records that stay out of git.** The file store writes a `.gitignore` with `*` into `.crashtest-idempotency/`
+  when it creates it. Before, an app that merged a fix and ran `eve dev` locally had an untracked directory, which
+  also made `fix --report` treat the app as changed.
+- **No durable store, no failure.** Without the Upstash variables, and where the file store cannot be written
+  (`EROFS`, `EACCES`, `EPERM`, as on a read-only deployment), the guard used to fail every call. Now the tool runs as
+  it did before the fix and a warning is logged once per process. A configured Redis that fails still fails the call.
+- **Where the identity came from.** Each rating in `report.json` carries `identitySource` (`config` or `default`),
+  and `<tool>.json` carries it too (`flag`, `config` or `default`), so a caller can tell a declared identity from a
+  guessed one.
+
+The zoo pins the wrapped case. In-lab results from the e2e tests on Windows, eve 1.5.0:
+
+| Tool | Rating | Notes |
+| --- | --- | --- |
+| `wrapped_naive`: naive's POST inside `execute: withScope(async (input, ctx) => …)` | ★☆☆☆☆ | 10 runs, 171.7 s |
+| `wrapped_naive` after `fix` | ★★★★★ with ledger-guard | 6 runs; upstream-key not applied (no idempotency-capable host); the patch reads `withScope((input, ctx) => once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => { … }))`; `fix` took 249 s |
