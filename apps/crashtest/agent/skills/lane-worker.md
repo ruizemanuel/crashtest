@@ -46,9 +46,13 @@ The lane could not make the tool run once without a crash, so nothing was rated.
    above.
 6. When the baseline still fails, or this retry returned `error`, call `block_task` with one concrete question for a
    person: a value, a scenario input, or what the provider should answer. Never ask for a credential, a token or a
-   secret. Then call `notify_question` with the `auditId` and the `tool`, and end the turn with the question.
-7. Whenever `lane_context` or `notify_question` returns `error`, or `retry_lane` returns `error` after the person's
-   answer, call `complete_task` with `{"tool", "error"}`.
+   secret. Then call `notify_question` with the `auditId` and the `tool`, and end the turn with the question. When
+   `notify_question` returns `error`, call it once more, then end the turn: blocking ended your hold on the task, so
+   the settle tools no longer apply to it. `block_task` refuses a task a person already answered: then call
+   `complete_task` with the last result `retry_lane` returned (`baseline-failed` included), or with
+   `{"tool", "error"}`.
+7. Whenever `lane_context` returns `error`, or `retry_lane` returns `error` after the person's answer, call
+   `complete_task` with `{"tool", "error"}`.
 
 ## 3. A report
 

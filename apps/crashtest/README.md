@@ -114,7 +114,7 @@ lane once with a config of its own. A retry may change `scenarios`, `env`, `fixt
 change a rating. If the baseline still fails, the worker blocks its task with one question, which is posted in the
 thread with mentions, issue references, links and markers removed. `@eve-crashtest answer <tool> <text>` passes the
 answer to the lane, which runs once more with it; `@eve-crashtest skip <tool>` leaves the lane not evaluated. A lane
-gets at most two retries. [`examples/needs-input`](../../examples/needs-input) is such a tool.
+gets at most two retries and asks one question at most: a task a person answered is never blocked again. [`examples/needs-input`](../../examples/needs-input) is such a tool.
 
 ## Environment
 

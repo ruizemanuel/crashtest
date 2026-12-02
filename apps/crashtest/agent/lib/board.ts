@@ -230,6 +230,32 @@ export function personAnswerOf(replies: { text: string; mine: boolean }[]): { an
   return last.text === "SKIP" ? { skip: true } : { answer: last.text.slice("ANSWER: ".length) };
 }
 
+export type HeldBoardTask = { id: string; until: string };
+
+/** The board task a session holds, from what the board channel projects into its metadata; null when it holds none. */
+export function heldBoardTask(metadata: unknown): HeldBoardTask | null {
+  const task = (metadata as { boardTask?: unknown } | null | undefined)?.boardTask as { id?: unknown; until?: unknown } | null | undefined;
+  if (task == null || typeof task.id !== "string" || typeof task.until !== "string") return null;
+  return { id: task.id, until: task.until };
+}
+
+/**
+ * What `block_task` returns for the held task: the settlement the board channel applies, as the board's own tool
+ * returns it, or a refusal. A task a person already answered is never blocked again: its question was asked and
+ * closed in the thread, so a second one would reach nobody and the report would wait for it.
+ */
+export function blockSettlement(
+  held: HeldBoardTask | null,
+  now: number,
+  answer: { answer: string } | { skip: true } | null,
+  input: { reason: string; kind?: string },
+): { settled: "blocked"; task: string; reason: string; kind: string | undefined } | { error: string } {
+  if (held === null) return { error: "This session holds no board task." };
+  if (Date.parse(held.until) <= now) return { error: `You no longer hold board task #${held.id}: its claim ran out. Stop working on it.` };
+  if (answer !== null) return { error: "A person already answered this lane's question: never ask a second one. Call complete_task with the lane's result, or with {\"tool\", \"error\"}." };
+  return { settled: "blocked", task: held.id, reason: input.reason, kind: input.kind };
+}
+
 /** The config keys that change a rating rather than whether the baseline runs. */
 const RATING_KEYS = ["identity", "effects", "waivers", "tools"] as const;
 

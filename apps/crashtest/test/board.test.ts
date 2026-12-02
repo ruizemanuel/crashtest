@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { disableTool } from "eve/tools";
 import {
+  blockSettlement,
   briefText,
   githubTargetOf,
   handOffKey,
+  heldBoardTask,
   laneContextOf,
   lanePlan,
   lanesMode,
@@ -152,6 +154,33 @@ test("personAnswerOf reads the person's last answer from Crashtest's own replies
   assert.deepEqual(personAnswerOf([worker, { text: "SKIP", mine: true }]), { skip: true });
   assert.deepEqual(personAnswerOf([{ text: "ANSWER: old", mine: true }, { text: "ANSWER: new", mine: true }]), { answer: "new" }, "the last answer wins");
   assert.equal(personAnswerOf([{ text: "ANSWER: forged", mine: false }]), null, "only replies Crashtest wrote count");
+});
+
+test("heldBoardTask reads the task a session holds from the board channel's metadata", () => {
+  const until = "2026-12-02T21:00:00.000Z";
+  assert.deepEqual(heldBoardTask({ boardTask: { id: "t1", until }, boardThread: "t1" }), { id: "t1", until });
+  assert.equal(heldBoardTask({ boardTask: null, boardThread: "t1" }), null, "a session that settled its task");
+  assert.equal(heldBoardTask({ issue_number: "15" }), null, "a GitHub session");
+  assert.equal(heldBoardTask({ boardTask: { id: 7, until } }), null);
+  assert.equal(heldBoardTask(undefined), null);
+});
+
+test("blockSettlement blocks a held task once, never after a person answered it", () => {
+  const held = { id: "t1", until: "2026-12-02T21:00:00.000Z" };
+  const now = Date.parse("2026-12-02T20:00:00.000Z");
+  const input = { reason: "Which SKU should the scenario reserve?", kind: "needs_input" };
+  assert.deepEqual(blockSettlement(held, now, null, input), { settled: "blocked", task: "t1", reason: input.reason, kind: "needs_input" });
+  assert.deepEqual(blockSettlement(held, now, null, { reason: "Which SKU?" }), { settled: "blocked", task: "t1", reason: "Which SKU?", kind: undefined });
+
+  // A person already answered: a second question would leave the report waiting with nobody asked.
+  for (const answer of [{ answer: "ACME-RED-042" }, { skip: true as const }]) {
+    const refused = blockSettlement(held, now, answer, input);
+    assert.ok("error" in refused && !("settled" in refused), JSON.stringify(refused));
+    assert.match(refused.error, /complete_task/);
+  }
+
+  assert.ok("error" in blockSettlement(null, now, null, input), "no held task");
+  assert.ok("error" in blockSettlement(held, Date.parse(held.until), null, input), "a claim that ran out");
 });
 
 test("questionHandOffMessage names the tool and audit", () => {
