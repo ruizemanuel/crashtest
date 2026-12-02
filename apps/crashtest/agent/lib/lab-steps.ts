@@ -157,14 +157,15 @@ export async function startRetryJob(auditId: string, tool: string, config: strin
   return { ok: true, ...started };
 }
 
-/** The result of a tool's latest lane job: the lane, or its last retry. */
+/** The result of a tool's latest finished lane job: the lane, or a retry that ran. */
 export async function laneResult(auditId: string, tool: string): Promise<{ ok: true; tool: string; stars: number | null; na: string | null; summary: string; runs: number } | Failure> {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
-  const { jobStatus, latestLaneJob } = await import("./lab.ts");
+  const { laneJobStatus } = await import("./lab.ts");
   const { laneSummary } = await import("./audit.ts");
-  const status = await jobStatus(lab.box, await latestLaneJob(lab.box, tool));
+  const { status } = await laneJobStatus(lab.box, tool);
+  if (status.state !== "done") return { ok: false, error: `the lane of ${tool} has no result: it is ${status.state}` };
   return { ok: true, ...laneSummary(JSON.parse(status.stdout ?? "")) };
 }
 
@@ -197,7 +198,7 @@ export async function readReport(auditId: string): Promise<
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { errorLine, failedLanesOf, reportRuns, reportSummary } = await import("./audit.ts");
-  const { jobStatus, latestLaneJob } = await import("./lab.ts");
+  const { laneJobStatus } = await import("./lab.ts");
   const dir = `${lab.spec.appDir}/.crashtest`;
   const markdown = await lab.box.readText(`${dir}/report.md`);
   const json = await lab.box.readText(`${dir}/report.json`);
@@ -207,7 +208,7 @@ export async function readReport(auditId: string): Promise<
   const tools = plan?.tools ?? [];
   const states: Record<string, { state: string; error?: string }> = {};
   for (const tool of tools) {
-    const status = await jobStatus(lab.box, await latestLaneJob(lab.box, tool));
+    const { status } = await laneJobStatus(lab.box, tool);
     states[tool] = status.state === "failed" ? { state: "failed", error: errorLine(status.stderrTail ?? "") } : { state: status.state };
   }
   // The board's report hand-off reaches the coordinator in a later turn, so the lab conditions come with the report.

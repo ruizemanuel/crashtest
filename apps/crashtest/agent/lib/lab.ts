@@ -292,12 +292,19 @@ export async function startCrashtestJob(box: LabBox, spec: LabSpec, job: string,
 /** A retry's config is JSON text of at most this many characters. */
 const RETRY_CONFIG_MAX = 20_000;
 
-/** The latest lane job of a tool: its second retry, else its first, else the lane itself. */
-export async function latestLaneJob(box: LabBox, tool: string): Promise<string> {
-  for (const job of [`lane-${tool}-r2`, `lane-${tool}-r1`]) {
-    if ((await box.readText(jobPath(job, "started"))) !== null) return job;
+/**
+ * Where a tool's lane result is: its latest lane job that finished (the second retry, the first, then the lane), so a
+ * retry the engine refused or one still running never hides a result; with none finished, its latest job.
+ */
+export async function laneJobStatus(box: LabBox, tool: string): Promise<{ job: string; status: JobStatus }> {
+  const jobs = [`lane-${tool}-r2`, `lane-${tool}-r1`, `lane-${tool}`];
+  let latest: { job: string; status: JobStatus } | null = null;
+  for (const job of jobs) {
+    const status = await jobStatus(box, job);
+    if (status.state === "done") return { job, status };
+    if (latest === null && status.state !== "absent") latest = { job, status };
   }
-  return `lane-${tool}`;
+  return latest ?? { job: `lane-${tool}`, status: { state: "absent" } };
 }
 
 /**

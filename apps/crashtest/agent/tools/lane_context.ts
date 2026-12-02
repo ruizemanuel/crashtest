@@ -13,7 +13,7 @@ export default defineTool({
   }),
   async execute({ auditId, tool }) {
     const { openLab, savedPlan } = await import("../lib/lab-access.ts");
-    const { jobStatus, latestLaneJob, LabInputError, validateTool } = await import("../lib/lab.ts");
+    const { laneJobStatus, LabInputError, validateTool } = await import("../lib/lab.ts");
     const { laneContextOf } = await import("../lib/board.ts");
     try {
       validateTool(tool);
@@ -25,7 +25,7 @@ export default defineTool({
     if ("ok" in lab) return { error: lab.error };
     const plan = await savedPlan(lab.box);
     if (plan === null || !plan.tools.includes(tool)) return { error: `${tool} is not in the plan of audit ${auditId}` };
-    const status = await jobStatus(lab.box, await latestLaneJob(lab.box, tool));
+    const { status } = await laneJobStatus(lab.box, tool);
     if (status.state !== "done") return { error: `the lane of ${tool} has no result: it is ${status.state}` };
     let na: { reason: string; detail: string } | null = null;
     try {
