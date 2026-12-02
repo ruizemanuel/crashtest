@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import github from "../channels/github.ts";
-import { handOffAuth, handOffKey, parseBrief, reportHandOffMessage, sameRepository, toTarget } from "../lib/board.ts";
+import { boardThreadOf, handOffAuth, handOffKey, parseBrief, reportHandOffMessage, sameRepository, toTarget } from "../lib/board.ts";
 
 export default defineTool({
   description:
@@ -12,9 +12,10 @@ export default defineTool({
     auditId: z.string().describe("The auditId in the report task's brief."),
   }),
   async execute({ auditId }, ctx) {
-    const { findTask } = await import("../lib/board-client.ts");
-    const task = await findTask(auditId, "report");
-    if (task === null) return { error: `audit ${auditId} has no report task on the board` };
+    // Only the report task's worker hands off: an early hand-off would use up the audit's one hand-off.
+    const { workerTask } = await import("../lib/board-client.ts");
+    const task = await workerTask(auditId, "report", undefined, boardThreadOf(ctx.channel.metadata));
+    if ("error" in task) return task;
     const brief = parseBrief(task.text);
     if (brief === null || brief.kind !== "report" || brief.auditId !== auditId) return { error: "the report task's brief is unreadable" };
     const { labRepository } = await import("../lib/lab-access.ts");

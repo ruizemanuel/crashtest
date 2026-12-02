@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import github from "../channels/github.ts";
-import { handOffAuth, handOffKey, parseBrief, questionHandOffMessage, sameRepository, toTarget } from "../lib/board.ts";
+import { boardThreadOf, handOffAuth, handOffKey, parseBrief, questionHandOffMessage, sameRepository, toTarget } from "../lib/board.ts";
 
 export default defineTool({
   description:
@@ -12,9 +12,9 @@ export default defineTool({
     tool: z.string().describe("The tool in the lane task's brief."),
   }),
   async execute({ auditId, tool }, ctx) {
-    const { findTask } = await import("../lib/board-client.ts");
-    const task = await findTask(auditId, "lane", tool);
-    if (task === null) return { error: `audit ${auditId} has no lane task for ${tool}` };
+    const { workerTask } = await import("../lib/board-client.ts");
+    const task = await workerTask(auditId, "lane", tool, boardThreadOf(ctx.channel.metadata));
+    if ("error" in task) return task;
     if (task.state !== "blocked") return { error: "the lane task is not blocked: call block_task with the question first" };
     const brief = parseBrief(task.text);
     if (brief === null || brief.kind !== "lane" || brief.auditId !== auditId || brief.tool !== tool) return { error: "the lane task's brief is unreadable" };

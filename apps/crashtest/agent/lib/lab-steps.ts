@@ -126,9 +126,15 @@ export async function startLaneJob(auditId: string, tool: string): Promise<{ ok:
   return { ok: true };
 }
 
-/** Starts a retry of a tool's lane with the worker's config, which may change only what makes the baseline run. */
-export async function startRetryJob(auditId: string, tool: string, config: string): Promise<{ ok: true; job: string; attempt: 1 | 2 } | Failure> {
+/**
+ * Starts a retry of a tool's lane with the worker's config, which may change only what makes the baseline run. Only
+ * the worker of the lane's own task may start one: a lane has two retries.
+ */
+export async function startRetryJob(auditId: string, tool: string, config: string, boardThread: string | null): Promise<{ ok: true; job: string; attempt: 1 | 2 } | Failure> {
   "use step";
+  const { workerTask } = await import("./board-client.ts");
+  const task = await workerTask(auditId, "lane", tool, boardThread);
+  if ("error" in task) return { ok: false, error: task.error };
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { laneSlots, startRetryLane } = await import("./lab.ts");
@@ -167,6 +173,19 @@ export async function laneResult(auditId: string, tool: string): Promise<{ ok: t
   const { status } = await laneJobStatus(lab.box, tool);
   if (status.state !== "done") return { ok: false, error: `the lane of ${tool} has no result: it is ${status.state}` };
   return { ok: true, ...laneSummary(JSON.parse(status.stdout ?? "")) };
+}
+
+/**
+ * Why the report of a board audit, asked for in a person's GitHub turn, cannot be built yet; null when it can. The
+ * report job runs once per audit and stops the lab, so building it before every lane is done would freeze it without
+ * the late lanes. The report hand-off's own turn, and every serial audit, never wait here.
+ */
+export async function boardReportError(auditId: string, auth: { authenticator?: string; attributes?: Record<string, unknown> } | undefined): Promise<string | null> {
+  "use step";
+  const { isAuditId, lanesMode, reportTaskError } = await import("./board.ts");
+  if (lanesMode(process.env, auth) !== "board" || !isAuditId(auditId)) return null;
+  const { findTask } = await import("./board-client.ts");
+  return reportTaskError(auditId, await findTask(auditId, "report"));
 }
 
 export async function startReportJob(auditId: string): Promise<{ ok: true } | Failure> {

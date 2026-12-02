@@ -96,10 +96,12 @@ the model.
 3. When every lane task is done, the board releases the report task; its worker hands off to the GitHub thread, where
    the coordinator builds the report and replies as usual.
 
-Task briefs end in a fenced `ct` block that the tools parse field by field, and every tool that writes to GitHub or
-the lab checks that the audit's repository is the thread's. GitHub sessions get none of the board's read or write
-tools: only the task tools (offered while a session holds a task) and the watch tools, which only the GitHub logins in
-`CRASHTEST_BOARD_ADMINS` may use. An admin creates the watch once, from any thread:
+Task briefs end in a fenced `ct` block that the tools parse field by field. The worker tools (`lane_context`,
+`retry_lane`, `notify_question`, `hand_off_report`) answer only the board session of the task they act on, never a
+GitHub thread; the board tools a thread uses (`start_lanes`, `relay_question`, `answer_lane`) check that the audit's
+repository is the thread's; and a report asked for in a thread before every lane is done is refused, so the lab keeps
+running for the lanes. GitHub sessions get none of the board's read or write tools: only the task tools (offered
+while a session holds a task) and the watch tools, which only the GitHub logins in `CRASHTEST_BOARD_ADMINS` may use. An admin creates the watch once, from any thread:
 
 ```
 @eve-crashtest create a board watch on channel `crashtest/lanes/` that claims tasks from `crashtest/lanes/`, with the instructions: "You hold a Crashtest task. Load the lane-worker skill and follow it."

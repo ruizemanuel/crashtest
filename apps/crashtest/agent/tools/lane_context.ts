@@ -1,5 +1,6 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
+import { boardThreadOf } from "../lib/board.ts";
 
 export default defineTool({
   description:
@@ -11,7 +12,7 @@ export default defineTool({
     auditId: z.string().describe("The auditId in the lane task's brief."),
     tool: z.string().describe("The tool in the lane task's brief."),
   }),
-  async execute({ auditId, tool }) {
+  async execute({ auditId, tool }, ctx) {
     const { openLab, savedPlan } = await import("../lib/lab-access.ts");
     const { laneJobStatus, LabInputError, validateTool } = await import("../lib/lab.ts");
     const { laneContextOf } = await import("../lib/board.ts");
@@ -21,6 +22,10 @@ export default defineTool({
       if (err instanceof LabInputError) return { error: err.message };
       throw err;
     }
+    // Only the worker of this lane's own task may read it: the context carries the person's answer.
+    const { taskReplies, workerTask } = await import("../lib/board-client.ts");
+    const task = await workerTask(auditId, "lane", tool, boardThreadOf(ctx.channel.metadata));
+    if ("error" in task) return task;
     const lab = await openLab(auditId);
     if ("ok" in lab) return { error: lab.error };
     const plan = await savedPlan(lab.box);
@@ -42,10 +47,8 @@ export default defineTool({
     );
     if ("error" in context) return context;
     // The person's answer rides along, so a worker that starts over after an unblock still finds it.
-    const { findTask, taskReplies } = await import("../lib/board-client.ts");
     const { personAnswerOf } = await import("../lib/board.ts");
-    const task = await findTask(auditId, "lane", tool);
-    const answer = task === null ? null : personAnswerOf(await taskReplies(task.id));
+    const answer = personAnswerOf(await taskReplies(task.id));
     return { tool, ...context, ...answer };
   },
 });

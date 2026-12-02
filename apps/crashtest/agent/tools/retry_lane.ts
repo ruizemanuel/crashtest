@@ -1,6 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
+import { boardThreadOf } from "../lib/board.ts";
 import { jobState, laneResult, startRetryJob } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
@@ -13,9 +14,9 @@ export default defineWorkflowTool({
     tool: z.string().describe("The tool in the lane task's brief."),
     config: z.string().max(20_000).describe("The whole crashtest.config.json to use, as JSON text."),
   }),
-  async execute({ auditId, tool, config }) {
+  async execute({ auditId, tool, config }, ctx) {
     "use workflow";
-    const started = await startRetryJob(auditId, tool, config);
+    const started = await startRetryJob(auditId, tool, config, boardThreadOf(ctx.channel.metadata));
     if (!started.ok) return { error: started.error };
     let lane = await jobState(auditId, started.job);
     for (let i = 0; i < 60 && "state" in lane && lane.state === "running"; i += 1) {

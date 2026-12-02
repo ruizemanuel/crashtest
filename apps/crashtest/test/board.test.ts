@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { disableTool } from "eve/tools";
 import {
   blockSettlement,
+  boardThreadOf,
   briefText,
   githubTargetOf,
   handOffKey,
@@ -16,8 +17,10 @@ import {
   personAnswerOf,
   questionHandOffMessage,
   reportHandOffMessage,
+  reportTaskError,
   retryConfigError,
   sameRepository,
+  workerTaskError,
   type Brief,
   type GitHubTarget,
 } from "../agent/lib/board.ts";
@@ -181,6 +184,30 @@ test("blockSettlement blocks a held task once, never after a person answered it"
 
   assert.ok("error" in blockSettlement(null, now, null, input), "no held task");
   assert.ok("error" in blockSettlement(held, Date.parse(held.until), null, input), "a claim that ran out");
+});
+
+test("boardThreadOf reads the board thread of a session, which outlives its claim", () => {
+  assert.equal(boardThreadOf({ boardTask: null, boardThread: "t1" }), "t1");
+  assert.equal(boardThreadOf({ issue_number: "15", repository: "o/r" }), null, "a GitHub session");
+  assert.equal(boardThreadOf({ boardThread: 7 }), null);
+  assert.equal(boardThreadOf(null), null);
+});
+
+test("workerTaskError lets only the board session of the task it acts on through", () => {
+  const task = { id: "t1" };
+  assert.equal(workerTaskError("t1", task, "the lane task of x"), null);
+  assert.match(workerTaskError(null, task, "the lane task of x")!, /only the board worker of the lane task of x/, "a GitHub thread");
+  assert.match(workerTaskError("t2", task, "the lane task of x")!, /only the board worker/, "the worker of another task");
+  assert.match(workerTaskError("t1", null, "the lane task of x")!, /no the lane task of x|not on the board/);
+});
+
+test("reportTaskError holds a board audit's report until the board released the report task", () => {
+  assert.equal(reportTaskError(AUDIT, { state: "claimed" }), null, "the report worker handed it off");
+  assert.equal(reportTaskError(AUDIT, { state: "completed" }), null);
+  for (const state of ["waiting", "ready", "blocked", "canceled", "failed"]) {
+    assert.match(reportTaskError(AUDIT, { state })!, /still running|comes back to this thread/, state);
+  }
+  assert.match(reportTaskError(AUDIT, null)!, /start_lanes/);
 });
 
 test("questionHandOffMessage names the tool and audit", () => {

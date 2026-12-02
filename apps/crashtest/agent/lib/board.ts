@@ -12,6 +12,10 @@ export type ReportBrief = { kind: "report"; auditId: string; tools: string[]; gi
 export type Brief = LaneBrief | ReportBrief;
 
 const AUDIT_ID = /^a[0-9a-f]{12}$/;
+
+export function isAuditId(value: string): boolean {
+  return AUDIT_ID.test(value);
+}
 const FENCE = "```";
 const MAX_TOOLS = 8;
 const RESULT_MAX = 1000;
@@ -237,6 +241,32 @@ export function heldBoardTask(metadata: unknown): HeldBoardTask | null {
   const task = (metadata as { boardTask?: unknown } | null | undefined)?.boardTask as { id?: unknown; until?: unknown } | null | undefined;
   if (task == null || typeof task.id !== "string" || typeof task.until !== "string") return null;
   return { id: task.id, until: task.until };
+}
+
+/** The board thread a session works in, from the board channel's metadata; it stays after the claim ends. */
+export function boardThreadOf(metadata: unknown): string | null {
+  const thread = (metadata as { boardThread?: unknown } | null | undefined)?.boardThread;
+  return typeof thread === "string" ? thread : null;
+}
+
+/**
+ * Why a worker tool refuses the calling session: only the board session of the Crashtest-made task it acts on may
+ * call it (a task's thread is the task's own message), never a GitHub thread or the worker of another task.
+ */
+export function workerTaskError(boardThread: string | null, task: { id: string } | null, what: string): string | null {
+  if (boardThread === null || (task !== null && boardThread !== task.id)) return `only the board worker of ${what} may call this`;
+  if (task === null) return `${what} is not on the board`;
+  return null;
+}
+
+/**
+ * Why a board audit's report cannot be built yet: the board releases the report task only when every lane task is
+ * done, and the report worker holds it (or completed it) when it hands the report off.
+ */
+export function reportTaskError(auditId: string, task: { state: string } | null): string | null {
+  if (task === null) return `audit ${auditId} runs its lanes on the board: call start_lanes, and the report comes back to this thread when every lane is done`;
+  if (task.state !== "claimed" && task.state !== "completed") return `the lanes of audit ${auditId} are still running on the board: the report comes back to this thread when every lane is done`;
+  return null;
 }
 
 /**
