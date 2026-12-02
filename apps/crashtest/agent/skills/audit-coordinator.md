@@ -59,9 +59,11 @@ A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a
    about it; each result's `identitySource` says where its fields came from (`config`, `fixer` or `default`).
 3. On `error`, reply with it in one or two sentences and stop.
 4. When at least one result has `improved: true` and none has `worse: true`, call `open_fix_pr` right away with the
-   `auditId`, the `results` array and the `files` array exactly as `prepare_fix` returned them. eve posts the approval request in the
-   thread and the call waits for the person's answer; nothing is created before that, and you write nothing about
-   approving.
+   `auditId` and the `results`, `files`, `patches` and `notes` arrays exactly as `prepare_fix` returned them: copy
+   every diff and note character for character, since the approval request shows them. eve posts the approval request
+   in the thread and the call waits for the person's answer; nothing is created before that, and you write nothing
+   about approving. If `open_fix_pr` returns the error that asks to pass them exactly as `prepare_fix` returned them,
+   call it once more with the values copied exactly.
 5. Otherwise reply that the lab found no fix that improves the tools, one line per tool, and do not call
    `open_fix_pr`.
 6. `open_fix_pr` returns only after the person approved. Then reply in one line with the lab result, such as

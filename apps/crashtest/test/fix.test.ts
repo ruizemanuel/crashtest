@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approverOf, baseIsOnDefault, fixerTools, fixMatches, fixNotes, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { approvalText, approverOf, baseIsOnDefault, fixerTools, fixMatches, fixNotes, fixPatchOf, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, toolDiffOf, type FixPatch, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
@@ -28,6 +28,27 @@ function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | 
 }
 
 const FILES = ["examples/acme-support/agent/lib/crashtest-idempotency.generated.ts", "examples/acme-support/agent/tools/refund_payment.ts"];
+
+const NO_PATCH = { patches: [] as FixPatch[], notes: [] as string[] };
+
+/** The tool file's section of a `crashtest fix` patch (the engine's `patchOf`: file headers only, one section per file). */
+const TOOL_DIFF = [
+  "--- a/agent/tools/send_email.ts",
+  "+++ b/agent/tools/send_email.ts",
+  "@@ -1,3 +1,4 @@",
+  ' import { defineTool } from "eve/tools";',
+  '+import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";',
+  " ",
+  "-  execute: async (input, ctx) => {",
+  "+  execute: (input, ctx) => once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => {",
+  "@@ -9,2 +10,2 @@",
+  // A removed and an added line that look like file headers: the hunk counts say they are not.
+  "--- not a header",
+  "+++ not a header either",
+  "-  },",
+  "+  }),",
+].join("\n");
+const HELPER_DIFF = ["--- /dev/null", "+++ b/agent/lib/crashtest-idempotency.generated.ts", "@@ -0,0 +1,2 @@", "+// helper", "+export {};"].join("\n");
 
 const IDENTITY = { identity: ["chargeId", "amount", "reason"], identitySource: "default" } as const;
 const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0", identity: [...IDENTITY.identity], identitySource: IDENTITY.identitySource };
@@ -75,7 +96,7 @@ test("a fix result without identitySource reads as default", () => {
 
 test("open_fix_pr refuses when no tool improved", () => {
   const none: FixResult = { ...IMPROVED, after: null, strategy: null, improved: false, runs: 0, eve: null };
-  const fix = (results: FixResult[]) => ({ results, files: FILES });
+  const fix = (results: FixResult[]) => ({ results, files: FILES, ...NO_PATCH });
   assert.deepEqual(openFixGuard(fix([IMPROVED]), fix([IMPROVED])), { ok: true });
   assert.equal(openFixGuard(fix([none]), fix([none])).ok, false);
   assert.equal(openFixGuard(fix([]), fix([])).ok, false);
@@ -90,7 +111,7 @@ test("open_fix_pr refuses a summary that differs from the lab result", () => {
   assert.equal(fixMatches([{ ...IMPROVED, strategy: "ledger-guard" }], [IMPROVED]), false, "a changed strategy");
   assert.equal(fixMatches([IMPROVED, { ...IMPROVED, tool: "send_email" }], [{ ...IMPROVED, tool: "send_email" }, IMPROVED]), false, "another order");
   assert.equal(fixMatches([IMPROVED], []), false);
-  const guard = openFixGuard({ results: [{ ...IMPROVED, after: 4 }], files: FILES }, { results: [IMPROVED], files: FILES });
+  const guard = openFixGuard({ results: [{ ...IMPROVED, after: 4 }], files: FILES, ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH });
   assert.equal(guard.ok, false);
 });
 
@@ -112,10 +133,10 @@ test("the fix PR holds only the engine's patch files, and the approval must name
   assert.deepEqual(patchFilesOf("examples/acme-support", outcomes, changed), FILES);
   assert.deepEqual(patchFilesOf(".", [{ tool: "t", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/t.ts" }] } }], ["agent/tools/t.ts", "x.ts"]), ["agent/tools/t.ts"]);
 
-  assert.deepEqual(openFixGuard({ results: [IMPROVED], files: [...FILES].reverse() }, { results: [IMPROVED], files: FILES }), { ok: true }, "order does not matter");
-  assert.equal(openFixGuard({ results: [IMPROVED], files: FILES.slice(1) }, { results: [IMPROVED], files: FILES }).ok, false, "a missing file");
-  assert.equal(openFixGuard({ results: [IMPROVED], files: [...FILES, "x.ts"] }, { results: [IMPROVED], files: FILES }).ok, false, "an extra file");
-  assert.equal(openFixGuard({ results: [IMPROVED], files: [] }, { results: [IMPROVED], files: [] }).ok, false, "no file to open a PR with");
+  assert.deepEqual(openFixGuard({ results: [IMPROVED], files: [...FILES].reverse(), ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH }), { ok: true }, "order does not matter");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: FILES.slice(1), ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH }).ok, false, "a missing file");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: [...FILES, "x.ts"], ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH }).ok, false, "an extra file");
+  assert.equal(openFixGuard({ results: [IMPROVED], files: [], ...NO_PATCH }, { results: [IMPROVED], files: [], ...NO_PATCH }).ok, false, "no file to open a PR with");
 });
 
 test("the fix PR is opened only on a base that is on the default branch", () => {
@@ -213,4 +234,123 @@ test("open_fix_pr accepts only whole star counts from 1 to 5", () => {
   for (const bad of [{ after: 6 }, { before: 0 }, { after: 2.5 }, { before: -1 }, { runs: -1 }, { runs: 1.5 }]) {
     assert.equal(fixResultSchema.safeParse({ ...ok, ...bad }).success, false, JSON.stringify(bad));
   }
+});
+
+test("toolDiffOf returns the tool file's section and leaves out the helper", () => {
+  const path = "agent/tools/send_email.ts";
+  assert.equal(toolDiffOf(`${TOOL_DIFF}\n${HELPER_DIFF}\n`, path), TOOL_DIFF);
+  assert.equal(toolDiffOf(`${HELPER_DIFF}\n${TOOL_DIFF}\n`, path), TOOL_DIFF, "the helper first");
+  assert.equal(toolDiffOf(`${TOOL_DIFF}\n`, path), TOOL_DIFF);
+  assert.equal(toolDiffOf(`${TOOL_DIFF}\n${HELPER_DIFF}\n`, "agent/tools/other.ts"), null);
+  assert.equal(toolDiffOf("", path), null);
+});
+
+test("approvalText shows the identity source, the diff and the notes", () => {
+  const send: FixResult = { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0", identity: ["orderId", "to"], identitySource: "config" };
+  const patches: FixPatch[] = [
+    { tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: "--- a/agent/tools/refund_payment.ts\n+++ b/agent/tools/refund_payment.ts" },
+    { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF },
+  ];
+  const notes = ["Trade-off: a second legitimate call with the same identity (orderId, to) in the same turn is blocked.", "Format: oxfmt failed: exit code 2"];
+  const text = approvalText({ results: [IMPROVED, send], files: FILES, patches, notes });
+  const order = [
+    "Open a pull request with the crash-safety fix?",
+    "`refund_payment`: ★☆☆☆☆ → ★★★★★ with upstream-key",
+    "Identity (chosen by the fixer): `chargeId`, `amount`, `reason`",
+    "`send_email`: ★★★☆☆ → ★★★★★ with ledger-guard",
+    "Identity (from crashtest.config.json): `orderId`, `to`",
+    `\`\`\`diff\n${TOOL_DIFF}\n\`\`\``,
+    "Files:",
+    `- \`${FILES[0]}\``,
+    "Notes:",
+    "- Trade-off: a second legitimate call",
+    "- Format: oxfmt failed: exit code 2",
+    "The fix was checked in the lab only.",
+  ];
+  let at = -1;
+  for (const part of order) {
+    const next = text.indexOf(part, at + 1);
+    assert.ok(next > at, `${JSON.stringify(part)} comes next in:\n${text}`);
+    at = next;
+  }
+  assert.doesNotMatch(approvalText({ results: [IMPROVED], files: FILES, patches: patches.slice(0, 1), notes: [] }), /Notes:/);
+  // A diff with a fence of its own is shown in a longer fence.
+  const fenced = approvalText({ results: [IMPROVED], files: FILES, patches: [{ ...patches[0]!, diff: "+const md = `\n+```ts\n+```\n+`;" }], notes: [] });
+  assert.match(fenced, /^````diff$/m);
+  // A field name cannot leave its code span.
+  assert.match(approvalText({ results: [IMPROVED], files: FILES, patches: [{ ...patches[0]!, identity: ["a`b\nc"] }], notes: [] }), /^Identity \(chosen by the fixer\): `abc`$/m);
+});
+
+test("approvalText cuts a long diff at 80 lines", () => {
+  const diff = Array.from({ length: 100 }, (_, i) => `+line ${i + 1}`).join("\n");
+  const text = approvalText({ results: [IMPROVED], files: FILES, patches: [{ tool: "refund_payment", identity: ["chargeId"], identitySource: "fixer", diff }], notes: [] });
+  assert.match(text, /^\+line 80$/m);
+  assert.doesNotMatch(text, /^\+line 81$/m);
+  assert.match(text, /^… 20 more lines in the pull request$/m);
+  const short = approvalText({ results: [IMPROVED], files: FILES, patches: [{ tool: "refund_payment", identity: ["chargeId"], identitySource: "fixer", diff: diff.split("\n").slice(0, 80).join("\n") }], notes: [] });
+  assert.doesNotMatch(short, /more lines in the pull request/);
+});
+
+test("openFixGuard refuses patches or notes that differ from the lab", () => {
+  const patches: FixPatch[] = [{ tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: TOOL_DIFF }];
+  const notes = ["Store: the lab used the file store."];
+  const lab = { results: [IMPROVED], files: FILES, patches, notes };
+  assert.deepEqual(openFixGuard({ ...lab }, lab), { ok: true });
+  const changed = [
+    { ...lab, patches: [{ ...patches[0]!, diff: TOOL_DIFF.replace("orderId", "orderID") }] },
+    { ...lab, patches: [{ ...patches[0]!, identity: ["chargeId", "amount"] }] },
+    { ...lab, patches: [{ ...patches[0]!, identitySource: "config" as const }] },
+    { ...lab, patches: [] },
+    { ...lab, notes: ["Store: the lab used the file store!"] },
+    { ...lab, notes: [] },
+  ];
+  for (const claimed of changed) {
+    const guard = openFixGuard(claimed, lab);
+    assert.equal(guard.ok, false, JSON.stringify(claimed));
+    assert.match(guard.ok ? "" : guard.error, /pass them exactly as prepare_fix returned them/);
+  }
+});
+
+test("prBody lists each tool's identity and its source", () => {
+  const body = prBody({
+    auditId: "a0123456789ab",
+    results: [
+      { ...IMPROVED, identitySource: "config" },
+      { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0", identity: ["orderId", "to"], identitySource: "fixer" },
+      { tool: "lookup", before: 2, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null, identity: ["id"], identitySource: "default" },
+    ],
+    notes: [],
+    runs: 15,
+    eve: "1.5.0",
+    commit: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
+    approver: "ruizemanuel",
+  });
+  assert.match(body, /^- `refund_payment`: `chargeId`, `amount`, `reason` \(from crashtest\.config\.json\)$/m);
+  assert.match(body, /^- `send_email`: `orderId`, `to` \(chosen by the fixer\)$/m);
+  assert.doesNotMatch(body, /`lookup`: `id`/, "a tool without a patch has no identity line");
+  assert.ok(body.indexOf("Identity fields:") > body.indexOf("- `send_email`: ★★★☆☆"), "after the tool lines");
+});
+
+test("fixNotes keeps Format lines", () => {
+  const stdout = ["Store: the lab used the file store.", "Format: oxfmt failed: exit code 2", "Applied: agent/tools/send_email.ts"].join("\n");
+  assert.deepEqual(fixNotes(stdout), ["Store: the lab used the file store.", "Format: oxfmt failed: exit code 2"]);
+});
+
+test("fixPatchOf takes the chosen candidate's tool file, not the helper it creates", () => {
+  const result: FixResult = { ...IMPROVED, tool: "send_email", identity: ["orderId", "to"], identitySource: "config" };
+  const json = {
+    tool: "send_email",
+    chosen: {
+      strategy: "ledger-guard",
+      files: [
+        { path: "agent/lib/crashtest-idempotency.generated.ts", before: null, after: "x" },
+        { path: "agent/tools/send_email.ts", before: "a", after: "b" },
+      ],
+    },
+  };
+  const patch = `${TOOL_DIFF}\n${HELPER_DIFF}\n`;
+  assert.deepEqual(fixPatchOf(json, result, patch), { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF });
+  assert.equal(fixPatchOf(json, result, null), null, "no patch file");
+  assert.equal(fixPatchOf({ ...json, chosen: { ...json.chosen, files: json.chosen.files.slice(0, 1) } }, result, patch), null, "no tool file");
+  assert.equal(fixPatchOf({ tool: "send_email", chosen: null }, result, patch), null);
 });

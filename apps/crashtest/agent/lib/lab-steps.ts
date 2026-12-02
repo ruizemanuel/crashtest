@@ -2,7 +2,7 @@
 // name, jobs start once, and files are whole-file writes. The modules that use Node APIs and the Sandbox SDK are
 // imported inside the steps, so a workflow body that imports this file loads none of them.
 import type { Failure, SavedPlan } from "./lab-access.ts";
-import type { FixResult } from "./fix.ts";
+import type { FixPatch, FixResult } from "./fix.ts";
 import type { LabBox, LabSpec } from "./lab.ts";
 
 async function labOf(auditId: string): Promise<{ box: LabBox; spec: LabSpec } | Failure> {
@@ -221,22 +221,39 @@ export async function startFixJob(auditId: string, tool: string, identity: strin
   return { ok: true };
 }
 
-/** Reads each tool's fix result (with its identity) and the files the applied patches changed, and saves them to `.ct/fix.json`. */
-export async function collectFix(auditId: string, tools: string[]): Promise<{ ok: true; auditId: string; results: FixResult[]; files: string[] } | Failure> {
+/**
+ * Reads each tool's fix result (with its identity), its tool file's diff and the engine's notes, and the files the
+ * applied patches changed, and saves them to `.ct/fix.json`.
+ */
+export async function collectFix(
+  auditId: string,
+  tools: string[],
+): Promise<{ ok: true; auditId: string; results: FixResult[]; files: string[]; patches: FixPatch[]; notes: string[] } | Failure> {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { jobStatus, shellQuote } = await import("./lab.ts");
-  const { fixNotes, fixResultOf, patchFilesOf } = await import("./fix.ts");
+  const { fixNotes, fixPatchOf, fixResultOf, patchFilesOf } = await import("./fix.ts");
   const fixDir = `${lab.spec.appDir}/.crashtest/fix`;
   const results: FixResult[] = [];
-  const notes: string[] = [];
+  const patches: FixPatch[] = [];
+  const allNotes: string[] = [];
   for (const tool of tools) {
     const json = await lab.box.readText(`${fixDir}/${tool}.json`);
     if (json === null) return { ok: false, error: `the fix of ${tool} wrote no result` };
-    results.push(fixResultOf(JSON.parse(json), tool));
-    notes.push(...fixNotes((await jobStatus(lab.box, `fix-${tool}`)).stdout ?? ""));
+    const outcome: unknown = JSON.parse(json);
+    const result = fixResultOf(outcome, tool);
+    results.push(result);
+    if (result.strategy !== null) {
+      // The approval shows the tool file's diff, so a patched tool without one is not offered.
+      const patch = fixPatchOf(outcome, result, await lab.box.readText(`${fixDir}/${tool}.patch`));
+      if (patch === null) return { ok: false, error: `the fix of ${tool} wrote no patch of its tool file` };
+      patches.push(patch);
+    }
+    allNotes.push(...fixNotes((await jobStatus(lab.box, `fix-${tool}`)).stdout ?? ""));
   }
+  // Every tool's fix prints the same store and production lines; the approval lists each note once.
+  const notes = [...new Set(allNotes)];
   // The PR commits only what the engine's applied patches wrote (every fix of this audit so far, since an earlier
   // fix's helper file may be what a later patch imports), and only where git sees a change.
   const outcomes: unknown[] = [];
@@ -249,6 +266,6 @@ export async function collectFix(auditId: string, tools: string[]): Promise<{ ok
   const listed = await lab.box.run(`git diff --name-only -- ${dir} && git ls-files --others --exclude-standard -- ${dir}`);
   if (listed.exitCode !== 0) return { ok: false, error: `could not list the changed files: ${listed.stderr.trim().slice(0, 300)}` };
   const files = patchFilesOf(lab.spec.appDir, outcomes, listed.stdout.split("\n").map((line) => line.trim()));
-  await lab.box.writeText(".ct/fix.json", `${JSON.stringify({ results, files, notes }, null, 2)}\n`);
-  return { ok: true, auditId, results, files };
+  await lab.box.writeText(".ct/fix.json", `${JSON.stringify({ results, files, notes, patches }, null, 2)}\n`);
+  return { ok: true, auditId, results, files, patches, notes };
 }

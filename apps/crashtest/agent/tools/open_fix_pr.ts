@@ -1,36 +1,27 @@
 import { defineTool } from "eve/tools";
 import { always } from "eve/tools/approval";
 import { z } from "zod";
-import { fixResultSchema, type FixResult } from "../lib/fix.ts";
-
-function stars(value: number | null): string {
-  return value === null ? "not evaluated" : `${"★".repeat(value)}${"☆".repeat(5 - value)}`;
-}
+import { approvalText, fixPatchSchema, fixResultSchema, type FixPatch, type FixResult } from "../lib/fix.ts";
 
 export default defineTool({
   description:
-    "Open the pull request with the fix that prepare_fix checked in the lab. Pass the auditId, the results array and " +
-    "the files array exactly as prepare_fix returned them. A person approves it in the thread before anything is created.",
+    "Open the pull request with the fix that prepare_fix checked in the lab. Pass the auditId and the results, files, " +
+    "patches and notes arrays exactly as prepare_fix returned them: the approval request shows them, and they must match " +
+    "the lab character for character. A person approves it in the thread before anything is created.",
   inputSchema: z.object({
     auditId: z.string(),
     results: z.array(fixResultSchema).min(1).max(3),
     files: z.array(z.string()).min(1).max(20),
+    patches: z.array(fixPatchSchema).max(3),
+    notes: z.array(z.string()).max(10),
   }),
   approval: {
     request: always(),
-    prompt: ({ input }) =>
-      [
-        "Open a pull request with the crash-safety fix?",
-        "",
-        ...(input?.results ?? []).map((r) => `\`${r.tool}\`: ${stars(r.before)} → ${stars(r.after)} with ${r.strategy ?? "no patch"}`),
-        "",
-        "Files:",
-        ...(input?.files ?? []).map((file) => `- \`${file}\``),
-        "",
-        "The fix was checked in the lab only.",
-      ].join("\n"),
+    // eve 1.5.0's prompt is synchronous and sees only the input, so the diffs come through the model; the guard in
+    // execute refuses any that differ from the lab's.
+    prompt: ({ input }) => approvalText(input),
   },
-  async execute({ auditId, results, files: named }, ctx) {
+  async execute({ auditId, results, files: named, patches, notes }, ctx) {
     const { openLab, savedPlan } = await import("../lib/lab-access.ts");
     const { approverOf, openFixGuard, prBody, prBranch, prTitle } = await import("../lib/fix.ts");
     const lab = await openLab(auditId);
@@ -43,8 +34,9 @@ export default defineTool({
     const text = await lab.box.readText(".ct/fix.json");
     const plan = await savedPlan(lab.box);
     if (text === null || plan === null) return fail(`audit ${auditId} has no prepared fix: run prepare_fix first`);
-    const fix = JSON.parse(text) as { results: FixResult[]; files: string[]; notes: string[] };
-    const guard = openFixGuard({ results, files: named }, { results: fix.results, files: fix.files });
+    const fix = JSON.parse(text) as { results: FixResult[]; files: string[]; notes: string[]; patches?: FixPatch[] };
+    if (!Array.isArray(fix.patches)) return fail(`audit ${auditId} was prepared by an earlier version of Crashtest: run prepare_fix again`);
+    const guard = openFixGuard({ results, files: named, patches, notes }, { results: fix.results, files: fix.files, patches: fix.patches, notes: fix.notes });
     if (!guard.ok) return fail(guard.error);
 
     const files: { path: string; content: string }[] = [];

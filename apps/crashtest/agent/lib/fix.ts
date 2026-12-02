@@ -106,19 +106,53 @@ export function fixMatches(claimed: FixSummary[], lab: FixSummary[]): boolean {
   );
 }
 
+/** One tool's patch as the approval shows it: its identity fields, where they came from, and the tool file's diff. */
+export interface FixPatch {
+  tool: string;
+  identity: string[];
+  identitySource: IdentitySource;
+  diff: string;
+}
+
+export const fixPatchSchema = z.object({
+  tool: z.string(),
+  identity: z.array(z.string()).max(20),
+  identitySource: z.enum(["config", "fixer", "default"]),
+  diff: z.string(),
+});
+
+/** What open_fix_pr is given (copied by the model from prepare_fix) and what the lab saved for it. */
+export interface FixClaim {
+  results: FixSummary[];
+  files: string[];
+  patches: FixPatch[];
+  notes: string[];
+}
+
+function samePatches(claimed: FixPatch[], lab: FixPatch[]): boolean {
+  return (
+    claimed.length === lab.length &&
+    claimed.every((c, i) => {
+      const l = lab[i]!;
+      return c.tool === l.tool && c.identitySource === l.identitySource && c.diff === l.diff && c.identity.length === l.identity.length && c.identity.every((field, j) => field === l.identity[j]);
+    })
+  );
+}
+
 /**
  * A PR may be opened only for the lab's own results and files (the ones the approval named), when at least one tool
- * improved and none got worse.
+ * improved and none got worse. The approval shows the patches and notes the model passed, so they must be the lab's,
+ * character for character.
  */
-export function openFixGuard(
-  claimed: { results: FixSummary[]; files: string[] },
-  lab: { results: FixSummary[]; files: string[] },
-): { ok: true } | { ok: false; error: string } {
+export function openFixGuard(claimed: FixClaim, lab: FixClaim): { ok: true } | { ok: false; error: string } {
   if (!fixMatches(claimed.results, lab.results)) return { ok: false, error: "the fix summary does not match the lab's fix result; run prepare_fix again" };
   const named = [...new Set(claimed.files)].sort();
   const written = [...new Set(lab.files)].sort();
   if (named.length !== written.length || named.some((file, i) => file !== written[i])) {
     return { ok: false, error: "the files to commit do not match the files the lab's fix changed; run prepare_fix again" };
+  }
+  if (!samePatches(claimed.patches, lab.patches) || claimed.notes.length !== lab.notes.length || claimed.notes.some((note, i) => note !== lab.notes[i])) {
+    return { ok: false, error: "the patches or notes differ from the lab's fix, so the approval would not show what is committed; pass them exactly as prepare_fix returned them" };
   }
   if (written.length === 0) return { ok: false, error: "the lab's fix changed no file, so there is nothing to open a pull request for" };
   if (!lab.results.some((result) => result.improved)) return { ok: false, error: "no tool improved in the lab, so there is nothing to open a pull request for" };
@@ -153,7 +187,100 @@ export function fixNotes(stdout: string): string[] {
   return stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => /^(Trade-off:|Store:|Production requires)/.test(line));
+    .filter((line) => /^(Trade-off:|Store:|Production requires|Format:)/.test(line));
+}
+
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+/**
+ * The section of `path` in a `crashtest fix` patch (file headers only, one `--- a/<path>` / `+++ b/<path>` section per
+ * file), without a trailing newline, or null when the patch has none. Hunks are read by their line counts, so a
+ * changed line that looks like a file header stays in its hunk.
+ */
+export function toolDiffOf(patch: string, path: string): string | null {
+  const lines = patch.split("\n");
+  let i = 0;
+  // Walk section by section: a header pair, then its hunks.
+  while (i < lines.length - 1) {
+    if (!lines[i]!.startsWith("--- ") || !lines[i + 1]!.startsWith("+++ ")) return null;
+    const start = i;
+    const mine = lines[i] === `--- a/${path}` && lines[i + 1] === `+++ b/${path}`;
+    i += 2;
+    for (let hunk = HUNK.exec(lines[i] ?? ""); hunk !== null; hunk = HUNK.exec(lines[i] ?? "")) {
+      let old = hunk[1] === undefined ? 1 : Number(hunk[1]);
+      let added = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      i += 1;
+      while (i < lines.length && (old > 0 || added > 0 || lines[i]!.startsWith("\\"))) {
+        const kind = lines[i]![0];
+        if (kind === " " || kind === undefined) [old, added] = [old - 1, added - 1];
+        else if (kind === "-") old -= 1;
+        else if (kind === "+") added -= 1;
+        else if (kind !== "\\") return null;
+        i += 1;
+      }
+    }
+    if (mine) return lines.slice(start, i).join("\n");
+  }
+  return null;
+}
+
+/**
+ * The patch the approval shows for a fixed tool: the section of `<tool>.patch` for its tool file, the chosen
+ * candidate's file that existed before the fix (the helper it creates did not). Null when there is none.
+ */
+export function fixPatchOf(outcome: unknown, result: FixResult, patch: string | null): FixPatch | null {
+  const files = (outcome as { chosen?: { files?: unknown } } | null)?.chosen?.files;
+  if (patch === null || !Array.isArray(files)) return null;
+  const toolFile = files.find((file) => {
+    const f = file as { path?: unknown; before?: unknown } | null;
+    return typeof f?.path === "string" && typeof f.before === "string";
+  }) as { path: string } | undefined;
+  const diff = toolFile === undefined ? null : toolDiffOf(patch, toolFile.path);
+  return diff === null ? null : { tool: result.tool, identity: result.identity, identitySource: result.identitySource, diff };
+}
+
+/** How the approval and the PR name where a tool's identity fields came from. */
+const SOURCE_LABEL: Record<IdentitySource, string> = {
+  config: "from crashtest.config.json",
+  fixer: "chosen by the fixer",
+  default: "Crashtest's default",
+};
+
+/** Identity fields as code spans; a field cannot leave its span or the line. */
+function fieldList(fields: string[]): string {
+  return fields.length === 0 ? "none" : fields.map((field) => `\`${field.replace(/[`\r\n]/g, "")}\``).join(", ");
+}
+
+/** At most this many diff lines per tool in the approval request. */
+const APPROVAL_DIFF_LINES = 80;
+
+/** A fenced diff block whose fence is longer than any run of backticks in the diff. */
+function diffBlock(diff: string): string[] {
+  const lines = diff.split("\n");
+  const shown = lines.slice(0, APPROVAL_DIFF_LINES);
+  const longest = Math.max(0, ...[...shown.join("\n").matchAll(/`+/g)].map((run) => run[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  const block = [`${fence}diff`, ...shown, fence];
+  if (lines.length > shown.length) block.push(`… ${lines.length - shown.length} more lines in the pull request`);
+  return block;
+}
+
+/**
+ * The approval request of open_fix_pr: the question, each tool's stars, identity and diff, the files, the engine's
+ * notes and the lab caveat. It is built from the call's input, which the guard then checks against the lab.
+ */
+export function approvalText(input: FixClaim): string {
+  const lines = ["Open a pull request with the crash-safety fix?"];
+  for (const result of input.results) {
+    lines.push("", `\`${result.tool}\`: ${stars(result.before)} → ${stars(result.after)} with ${result.strategy ?? "no patch"}`);
+    const patch = input.patches.find((entry) => entry.tool === result.tool);
+    if (patch === undefined) continue;
+    lines.push(`Identity (${SOURCE_LABEL[patch.identitySource]}): ${fieldList(patch.identity)}`, "", ...diffBlock(patch.diff));
+  }
+  lines.push("", "Files:", ...input.files.map((file) => `- \`${file}\``));
+  if (input.notes.length > 0) lines.push("", "Notes:", ...input.notes.map((note) => `- ${note}`));
+  lines.push("", "The fix was checked in the lab only.");
+  return lines.join("\n");
 }
 
 /**
@@ -222,7 +349,10 @@ function stars(value: number | null): string {
   return value === null ? "not evaluated" : `${"★".repeat(value)}${"☆".repeat(5 - value)}`;
 }
 
-/** The PR body: the fix marker, one line per tool, the engine's notes, the lab conditions and the approver, with no @. */
+/**
+ * The PR body: the fix marker, one line per tool, each patched tool's identity fields and their source, the engine's
+ * notes, the lab conditions and the approver, with no @.
+ */
 export function prBody(o: { auditId: string; results: FixResult[]; notes: string[]; runs: number; eve: string; commit: string; approver: string }): string {
   const lines = [
     `<!-- crashtest:fix:${o.auditId} -->`,
@@ -232,6 +362,10 @@ export function prBody(o: { auditId: string; results: FixResult[]; notes: string
     "",
     ...o.results.map((r) => `- \`${r.tool}\`: ${stars(r.before)} → ${stars(r.after)} with ${r.strategy ?? "no patch"}`),
   ];
+  const patched = o.results.filter((r) => r.strategy !== null);
+  if (patched.length > 0) {
+    lines.push("", "Identity fields:", "", ...patched.map((r) => `- \`${r.tool}\`: ${fieldList(r.identity)} (${SOURCE_LABEL[r.identitySource]})`));
+  }
   if (o.notes.length > 0) lines.push("", "Notes:", "", ...[...new Set(o.notes)].map((note) => `- ${note}`));
   lines.push(
     "",
