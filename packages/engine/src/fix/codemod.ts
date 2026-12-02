@@ -4,6 +4,7 @@
 //   ledger-guard   return once(opKey(ctx, { <identity> }), defaultStore(), async () => { <original body> });
 //   upstream-key   "Idempotency-Key": opKey(ctx, { <identity> }) on each fetch to a host that honors the header
 //
+// When `execute` is a call such as `withAuth(async (input, ctx) => …)`, the function it receives is the one changed.
 // The op-key is built from the identity fields the caller names, never from ctx.callId or free text. Edits are
 // splices at positions taken from the syntax tree, so the rest of the file keeps its formatting. A codemod
 // applies completely or writes nothing and says why.
@@ -382,7 +383,25 @@ function findExecute(sf: SourceFile): Execute {
   if (Node.isMethodDeclaration(member)) return member;
   const value = Node.isPropertyAssignment(member) ? unwrap(member.getInitializer()) : undefined;
   if (value && (Node.isArrowFunction(value) || Node.isFunctionExpression(value))) return value;
+  if (value && Node.isCallExpression(value)) return wrappedFunction(value);
   notApplied("execute is not a method, an arrow function or a function expression");
+}
+
+/**
+ * The function a wrapper such as `withAuth(async (input, ctx) => …)` receives: the one arrow function or function
+ * expression among the call's arguments, or, when there is none and exactly one argument is itself a call, the
+ * function that call receives. What the wrapper does around the function stays outside the guard.
+ */
+function wrappedFunction(call: CallExpression): ArrowFunction | FunctionExpression {
+  const args = call.getArguments().map((arg) => unwrap(arg));
+  const functions = args.filter((arg) => arg !== undefined && (Node.isArrowFunction(arg) || Node.isFunctionExpression(arg)));
+  if (functions.length > 1) notApplied("execute is wrapped in a call with more than one function");
+  const [fn] = functions;
+  if (fn && (Node.isArrowFunction(fn) || Node.isFunctionExpression(fn))) return fn;
+  const calls = args.filter((arg) => arg !== undefined && Node.isCallExpression(arg));
+  const [inner] = calls;
+  if (calls.length === 1 && inner && Node.isCallExpression(inner)) return wrappedFunction(inner);
+  notApplied("execute is wrapped in a call with no function to guard");
 }
 
 interface Binding {

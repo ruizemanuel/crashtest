@@ -171,7 +171,10 @@ its lane again, this time on a patched lab copy of the app. The app's files chan
    codemods add the helper `agent/lib/crashtest-idempotency.ts` (unless the app already has that file) and build
    an op-key from the session id, the turn id, the tool name and the identity fields, never from `ctx.callId` or
    free text. The identity fields are `--identity a,b`, else `identity.<tool>` from the configuration, else the
-   defaults described under [Configuration](#configuration).
+   defaults described under [Configuration](#configuration). When `execute` is a call such as
+   `withAuth(async (input, ctx) => …)`, the codemods change the function it receives: the one arrow function or
+   function expression among the call's arguments, following nested calls such as `a(b(async (input, ctx) => …))`.
+   A wrapper that receives no such function, or more than one, is not patched.
    - `upstream-key` sends the op-key as the `Idempotency-Key` header of the tool's request to a host that honors
      the header (Stripe and Resend in the fake provider's catalog). It applies only when `execute` makes exactly
      one such `fetch` call, outside any loop or callback.
@@ -534,5 +537,7 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   absent: the lab cannot know what the real store holds. The fake store ignores `ifMatch` (the `x-if-match` header),
   so a conditional put or delete is applied unconditionally: a replay whose condition the real store would fail is
   not refused in the lab, and such a tool can rate higher than its real behavior warrants.
+- What a wrapper around `execute` does before it calls the function is outside the guard: `fix` changes only the
+  function the wrapper receives.
 - A report covers one eve version (the one installed in the app) and one platform and Node version, both recorded
   in `report.json`.

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { Project } from "ts-morph";
+import { Node, Project, SyntaxKind } from "ts-morph";
 import { applyLedgerGuard, applyUpstreamKey, type CodemodResult } from "../../src/fix/codemod.ts";
 import { templatePath } from "../../src/paths.ts";
 import type { ToolInfo } from "../../src/types.ts";
@@ -462,7 +462,99 @@ test("upstream-key then ledger-guard share one helper import", (t) => {
   assert.deepEqual(applyUpstreamKey(app, tool("email"), IDENTITY), { applied: false, reason: "already guarded", files: [] });
 });
 
+// ---------------------------------------------------------------- a wrapped execute
+
+const SCOPE_IMPORT = `import { withScope, withTrace } from "../lib/scope";\n`;
+const SORTED_IDENTITY = ["orderId", "to"];
+const SORTED_KEY = "opKey(ctx, { orderId: input.orderId, to: input.to })";
+const WRAPPED_BODY = `{
+    const response = await fetch("https://api.acme-notify.test/v1/messages", { method: "POST", body: JSON.stringify(input) });
+    return (await response.json()) as Record<string, unknown>;
+  }`;
+
+/** The callees of the calls around the `once(...)` call of a patched file, outermost first. */
+function callsAroundOnce(text: string): string[] {
+  const sf = new Project({ useInMemoryFileSystem: true }).createSourceFile("/tool.ts", text);
+  const guard = sf.getDescendantsOfKind(SyntaxKind.CallExpression).find((call) => call.getExpression().getText() === "once");
+  assert.ok(guard, "the patched file has no once() call");
+  return guard
+    .getAncestors()
+    .filter((node) => Node.isCallExpression(node))
+    .map((call) => call.getExpression().getText())
+    .reverse();
+}
+
+test("ledger-guard guards the function passed to a wrapper", (t) => {
+  const source = toolSource(`  execute: withScope(async (input, ctx) => ${WRAPPED_BODY}),`, SCOPE_IMPORT);
+  const app = tempApp(t, { "agent/tools/wrapped.ts": source });
+
+  const after = appliedText(app, applyLedgerGuard(app, tool("wrapped"), SORTED_IDENTITY), "agent/tools/wrapped.ts", source);
+
+  assert.ok(after.includes(`once(${SORTED_KEY}, defaultStore(), async () => {`), after);
+  assert.ok(after.includes("  execute: withScope("), after);
+  assert.deepEqual(callsAroundOnce(after), ["defineTool", "withScope"]);
+});
+
+test("ledger-guard guards the function passed to a wrapper with options", (t) => {
+  const source = toolSource(`  execute: withScope({ space: "a" }, async (input, ctx) => ${WRAPPED_BODY}),`, SCOPE_IMPORT);
+  const app = tempApp(t, { "agent/tools/wrapped.ts": source });
+
+  const after = appliedText(app, applyLedgerGuard(app, tool("wrapped"), SORTED_IDENTITY), "agent/tools/wrapped.ts", source);
+
+  assert.ok(after.includes(`once(${SORTED_KEY}, defaultStore(), async () => {`), after);
+  assert.ok(after.includes(`  execute: withScope({ space: "a" }, `), after);
+  assert.deepEqual(callsAroundOnce(after), ["defineTool", "withScope"]);
+});
+
+test("ledger-guard follows nested wrappers", (t) => {
+  const source = toolSource(`  execute: withScope(withTrace(async (input, ctx) => ${WRAPPED_BODY})),`, SCOPE_IMPORT);
+  const app = tempApp(t, { "agent/tools/wrapped.ts": source });
+
+  const after = appliedText(app, applyLedgerGuard(app, tool("wrapped"), SORTED_IDENTITY), "agent/tools/wrapped.ts", source);
+
+  assert.ok(after.includes(`once(${SORTED_KEY}, defaultStore(), async () => {`), after);
+  assert.deepEqual(callsAroundOnce(after), ["defineTool", "withScope", "withTrace"]);
+});
+
+test("upstream-key keys the fetch inside a wrapped execute", (t) => {
+  const source = toolSource(
+    `  execute: withScope(async (input, ctx) => {
+    await fetch("https://api.stripe.com/v1/refunds", { method: "POST" });
+    return { done: true };
+  }),`,
+    SCOPE_IMPORT,
+  );
+  const app = tempApp(t, { "agent/tools/wrapped.ts": source });
+
+  const after = appliedText(app, applyUpstreamKey(app, tool("wrapped"), SORTED_IDENTITY), "agent/tools/wrapped.ts", source);
+
+  assert.equal(
+    after,
+    source
+      .replace(`{ method: "POST" }`, `{ method: "POST", headers: { "Idempotency-Key": ${SORTED_KEY} } }`)
+      .replace(SCOPE_IMPORT, `${SCOPE_IMPORT}import { opKey } from "../lib/crashtest-idempotency";\n`),
+  );
+});
+
 const NOT_APPLIED: { name: string; source: string; codemod: typeof applyLedgerGuard; reason: string }[] = [
+  {
+    name: "a wrapper with no function to guard",
+    source: toolSource(`  execute: withScope(handler),`, `${SCOPE_IMPORT}import { handler } from "../lib/handler";\n`),
+    codemod: applyLedgerGuard,
+    reason: "execute is wrapped in a call with no function to guard",
+  },
+  {
+    name: "nested wrappers with no function to guard",
+    source: toolSource(`  execute: withScope(withTrace(handler)),`, `${SCOPE_IMPORT}import { handler } from "../lib/handler";\n`),
+    codemod: applyUpstreamKey,
+    reason: "execute is wrapped in a call with no function to guard",
+  },
+  {
+    name: "a wrapper with more than one function",
+    source: toolSource(`  execute: withScope(async (i, c) => {\n    return { a: 1 };\n  }, async (i, c) => {\n    return { b: 2 };\n  }),`, SCOPE_IMPORT),
+    codemod: applyLedgerGuard,
+    reason: "execute is wrapped in a call with more than one function",
+  },
   {
     name: "a fetch to a host without idempotency keys",
     source: NOTIFY,
