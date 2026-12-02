@@ -296,6 +296,19 @@ test("configured identity and waiver reach the rating; the config reaches the ru
   for (const o of fake.seen) assert.equal(o.config, config);
 });
 
+test("a lane's rating says the identity came from the config", async () => {
+  const configured = await lane(fakeRunner(), { config: { identity: { naive: ["orderId"] } } });
+  assert.equal(configured.rating.identitySource, "config");
+  const notEvaluated = await lane(fakeRunner({ "baseline-1": ["failed"] }), { config: { identity: { naive: [] } } });
+  assert.equal(notEvaluated.rating.identitySource, "config");
+});
+
+test("a lane's rating says the identity came from the default", async () => {
+  const result = await lane(fakeRunner(), { config: { identity: { other: ["orderId"] } } });
+  assert.deepEqual(result.rating.identity, ["orderId", "amount"]);
+  assert.equal(result.rating.identitySource, "default");
+});
+
 test("attempts count up per cell, starting at 1", async () => {
   const fake = fakeRunner({ "post-effect-fast-stable": ["invalid", "dup", "clean", "dup"] });
   await lane(fake);

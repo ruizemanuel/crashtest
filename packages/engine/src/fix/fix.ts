@@ -15,7 +15,7 @@ import { runLane } from "../lane.ts";
 import { applyOverlay } from "../overlay.ts";
 import type { GitFacts } from "../report/build.ts";
 import { starString } from "../report/format.ts";
-import type { Report, ToolInfo, ToolRating, VerdictKind } from "../types.ts";
+import type { IdentitySource, Report, ToolInfo, ToolRating, VerdictKind } from "../types.ts";
 import { applyLedgerGuard, applyUpstreamKey, insideApp, type CodemodFile, type CodemodResult } from "./codemod.ts";
 import type { FormatOutcome } from "./format.ts";
 
@@ -43,6 +43,8 @@ export interface FixOutcome {
   tool: string;
   /** The input fields the op-key is built from. */
   identity: string[];
+  /** Where `identity` came from: `--identity`, `identity.<tool>` in the configuration, or the defaults. */
+  identitySource: "flag" | IdentitySource;
   before: ToolRating;
   candidates: FixCandidate[];
   chosen: FixCandidate | null;
@@ -108,11 +110,12 @@ export async function fixTool(o: FixToolOptions): Promise<FixOutcome> {
   }
   progress?.(`[crashtest] ${o.tool} before the fix: ${ratingText(before)}`);
   if (before.stars === null || before.stars === 5) {
-    return { tool: o.tool, identity: [...(o.identity ?? before.identity)], before, candidates: [], chosen: null, patchPath: null };
+    const identitySource = o.identity !== undefined ? "flag" : own(o.config.identity, o.tool) !== undefined ? "config" : "default";
+    return { tool: o.tool, identity: [...(o.identity ?? before.identity)], identitySource, before, candidates: [], chosen: null, patchPath: null };
   }
 
   tool ??= (await discoverTool({ appDir: o.appDir, tool: o.tool, config: o.config, onProgress: progress })).tool;
-  const identity = [...(o.identity ?? identityOf(tool, o.config))];
+  const { identity, source: identitySource } = identityFor(tool, o.config, o.identity);
   const appDir = resolve(o.appDir);
   const outDir = join(appDir, OUT_DIR);
   const candidates: FixCandidate[] = [];
@@ -123,6 +126,7 @@ export async function fixTool(o: FixToolOptions): Promise<FixOutcome> {
   const outcome: FixOutcome = {
     tool: tool.name,
     identity,
+    identitySource,
     before,
     candidates,
     chosen,
@@ -132,12 +136,21 @@ export async function fixTool(o: FixToolOptions): Promise<FixOutcome> {
   return outcome;
 }
 
-/** The op-key fields when none are given: `config.identity[tool]`, else what the lane reports as the tool's identity. */
-function identityOf(tool: ToolInfo, config: CrashtestConfig): string[] {
-  const own = <T>(entries: Record<string, T> | undefined): T | undefined =>
-    entries !== undefined && Object.hasOwn(entries, tool.name) ? entries[tool.name] : undefined;
-  const freeText = freeTextFields(tool.inputSchema, own(config.scenarios)?.freeText);
-  return identityFields(tool.inputSchema, freeText, own(config.identity));
+/** The tool's own entry of a configuration map. */
+function own<T>(entries: Record<string, T> | undefined, tool: string): T | undefined {
+  return entries !== undefined && Object.hasOwn(entries, tool) ? entries[tool] : undefined;
+}
+
+/**
+ * The op-key fields and where they came from: `flag` (`--identity`), else `config.identity[tool]`, else the identity
+ * fields the lane reports for the tool's input schema.
+ */
+export function identityFor(tool: ToolInfo, config: CrashtestConfig, flag?: string[]): { identity: string[]; source: "flag" | IdentitySource } {
+  if (flag !== undefined) return { identity: [...flag], source: "flag" };
+  const configured = own(config.identity, tool.name);
+  if (configured !== undefined) return { identity: [...configured], source: "config" };
+  const freeText = freeTextFields(tool.inputSchema, own(config.scenarios, tool.name)?.freeText);
+  return { identity: identityFields(tool.inputSchema, freeText), source: "default" };
 }
 
 interface CandidateOptions {

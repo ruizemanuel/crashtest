@@ -17,7 +17,7 @@ function tempApp(t: TestContext): string {
 }
 
 function lane(tool: string, runs = 6): LaneResult {
-  return { tool, rating: rateTool({ tool, approval: false, cells: [], identity: [] }), runs, wallMs: 1000 * runs };
+  return { tool, rating: rateTool({ tool, approval: false, cells: [], identity: [], identitySource: "default" }), runs, wallMs: 1000 * runs };
 }
 
 test("writeLaneFile then readLaneFiles round-trips two lanes sorted by tool", (t) => {

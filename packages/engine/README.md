@@ -267,9 +267,10 @@ The outputs go to `.crashtest/fix/`:
 - `<tool>.patch` is a unified diff of the chosen candidate (`a/<path>` to `b/<path>`, a new file from `/dev/null`).
   Apply it with `git apply .crashtest/fix/<tool>.patch`. Patches of different tools each create the helper, so
   apply one and fix the next tool from there, or use `--apply`.
-- `<tool>.json` is the outcome: the identity fields, the before rating, every candidate (whether it applied, why
-  not, its rating, its files, its runs and the eve version of its lab) and the chosen one. It is written whenever
-  candidates ran.
+- `<tool>.json` is the outcome: the identity fields and `identitySource` (`flag` for `--identity`, `config` for
+  `identity.<tool>`, `default` otherwise), the before rating, every candidate (whether it applied, why not, its
+  `format` outcome, its rating, its files, its runs and the eve version of its lab) and the chosen one. It is
+  written whenever candidates ran.
 
 Every lane writes its runs to `.crashtest/runs/<tool>/`, so after `fix` that directory holds the runs of the last
 lane that ran; a run directory that lane did not make can be left over from an earlier lane.
@@ -299,6 +300,10 @@ A run directory holds the fake provider's view: `ledger.jsonl` records each requ
 answered it, and the effect count in a baseline's progress line counts its state changes the same way. A repeated
 write that differs only in fields varying between the baselines (see [Cells](#cells)) is still a state change there.
 The verdicts, the counts in the crash cells' progress lines and the report count it as a benign repeat.
+
+Each tool in `report.json` lists its `identity` fields and their `identitySource`: `config` when `identity.<tool>`
+in the configuration names them, `default` when they are the defaults described under
+[Configuration](#configuration). Reports written before the field existed do not have it.
 
 crashtest writes `.crashtest/.gitignore`, which ignores `lab/`, `lab-*/` and `runs/`, so the report and the badge
 can be committed.

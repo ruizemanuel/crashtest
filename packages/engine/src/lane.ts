@@ -63,7 +63,9 @@ export async function runLane(o: LaneOptions): Promise<LaneResult> {
   const scenario = ownEntry(config.scenarios, tool.name);
   const input = scenario?.input ?? sampleInput(schema);
   const freeText = freeTextFields(schema, scenario?.freeText);
-  const identity = identityFields(schema, freeText, ownEntry(config.identity, tool.name));
+  const configuredIdentity = ownEntry(config.identity, tool.name);
+  const identity = identityFields(schema, freeText, configuredIdentity);
+  const identitySource = configuredIdentity === undefined ? "default" : "config";
   const waiver = ownEntry(config.waivers, tool.name);
   let runs = 0;
 
@@ -92,7 +94,7 @@ export async function runLane(o: LaneOptions): Promise<LaneResult> {
   const base = baselineFacts(tool.name, b1, b2, config);
   if (!base.ok) {
     const na = { reason: base.reason, detail: base.detail };
-    const rating = rateTool({ tool: tool.name, approval, cells: [], identity, na, ...(waiver !== undefined ? { waiver } : {}) });
+    const rating = rateTool({ tool: tool.name, approval, cells: [], identity, identitySource, na, ...(waiver !== undefined ? { waiver } : {}) });
     return { tool: tool.name, rating, runs, wallMs: Date.now() - t0 };
   }
 
@@ -119,6 +121,6 @@ export async function runLane(o: LaneOptions): Promise<LaneResult> {
     cells.push(settle(verdicts, attempt));
   }
 
-  const rating = rateTool({ tool: tool.name, approval: base.approval, cells, identity, ...(waiver !== undefined ? { waiver } : {}) });
+  const rating = rateTool({ tool: tool.name, approval: base.approval, cells, identity, identitySource, ...(waiver !== undefined ? { waiver } : {}) });
   return { tool: tool.name, rating, runs, wallMs: Date.now() - t0 };
 }

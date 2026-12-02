@@ -17,7 +17,7 @@ function dup(dupClass: "stable" | "fresh" | "retry", cellId: CellVerdict["cellId
 }
 
 const rate = (cells: CellVerdict[], extra: Partial<Parameters<typeof rateTool>[0]> = {}): ToolRating =>
-  rateTool({ tool: "naive", approval: false, cells, identity: IDENTITY, ...extra });
+  rateTool({ tool: "naive", approval: false, cells, identity: IDENTITY, identitySource: "default", ...extra });
 
 // --- the rating table -----------------------------------------------------------------------------------------
 

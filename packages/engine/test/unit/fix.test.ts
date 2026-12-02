@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { EngineError } from "../../src/errors.ts";
 import type { CodemodFile } from "../../src/fix/codemod.ts";
-import { applyFix, fixSummary, isImprovement, patchOf, usableRatings, type FixCandidate, type FixOutcome } from "../../src/fix/fix.ts";
-import type { CellId, CellVerdict, Report, ToolRating, VerdictKind } from "../../src/types.ts";
+import { applyFix, fixSummary, identityFor, isImprovement, patchOf, usableRatings, type FixCandidate, type FixOutcome } from "../../src/fix/fix.ts";
+import type { CellId, CellVerdict, Report, ToolInfo, ToolRating, VerdictKind } from "../../src/types.ts";
 import { verdict } from "./builders.ts";
 
 const BANNED = /\b(verified|safe)\b/i;
@@ -61,6 +61,7 @@ function outcome(partial: Partial<FixOutcome> = {}): FixOutcome {
   return {
     tool: "naive",
     identity: ["to", "orderId"],
+    identitySource: "default",
     before: rating(1, { "post-effect-fast-stable": "dup" }),
     candidates: [{ strategy: "upstream-key", applied: false, reason: "no fetch call to an idempotency-capable host" }, chosen],
     chosen,
@@ -68,6 +69,21 @@ function outcome(partial: Partial<FixOutcome> = {}): FixOutcome {
     ...partial,
   };
 }
+
+// ---------------------------------------------------------------- identityFor
+
+test("identityFor prefers the flag, then the config, then the default", () => {
+  const tool: ToolInfo = {
+    name: "naive",
+    file: TOOL,
+    inputSchema: { type: "object", properties: { to: { type: "string" }, orderId: { type: "string" }, text: { type: "string" } }, required: ["to", "orderId", "text"] },
+  };
+  const config = { identity: { naive: ["orderId"] } };
+  assert.deepEqual(identityFor(tool, config, ["to"]), { identity: ["to"], source: "flag" });
+  assert.deepEqual(identityFor(tool, config), { identity: ["orderId"], source: "config" });
+  assert.deepEqual(identityFor(tool, { identity: { other: ["orderId"] } }), { identity: ["to", "orderId"], source: "default" });
+  assert.deepEqual(identityFor(tool, {}), { identity: ["to", "orderId"], source: "default" });
+});
 
 // ---------------------------------------------------------------- isImprovement
 

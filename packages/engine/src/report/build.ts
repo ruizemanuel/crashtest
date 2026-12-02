@@ -71,7 +71,7 @@ export function readGit(appDir: string, outDir: string): GitFacts {
 export function buildReport(o: BuildReportOptions): Report {
   const notListed = o.skipped
     .filter((tool) => tool.reason === SKIP_NOT_LISTED)
-    .map((tool) => rateTool({ tool: tool.name, approval: false, cells: [], identity: [], na: { reason: "not-discovered", detail: tool.reason } }));
+    .map((tool) => rateTool({ tool: tool.name, approval: false, cells: [], identity: [], identitySource: "default", na: { reason: "not-discovered", detail: tool.reason } }));
   const tools = [...o.lanes.map((lane) => lane.rating), ...notListed];
   const { commit, dirty } = o.git ?? readGit(o.appDir, o.outDir ?? join(o.appDir, ".crashtest"));
 

@@ -3,13 +3,14 @@
 import { REDACTED_FIELD, REWORDED_TEXT, hostOfEndpoint } from "./detect.ts";
 import { crashCells } from "./matrix.ts";
 import { hostSupportsIdempotency, hostSupportsLookup } from "./preload/catalog.ts";
-import type { CellVerdict, EffectEvidence, NaReason, Stars, ToolRating } from "./types.ts";
+import type { CellVerdict, EffectEvidence, IdentitySource, NaReason, Stars, ToolRating } from "./types.ts";
 
 interface RateInput {
   tool: string;
   approval: boolean;
   cells: CellVerdict[];
   identity: string[];
+  identitySource: IdentitySource;
   na?: { reason: NaReason; detail: string };
   waiver?: string;
 }
@@ -96,6 +97,7 @@ function notEvaluable(o: RateInput, na: { reason: NaReason; detail: string }): T
     ...(o.waiver !== undefined ? { waived: o.waiver } : {}),
     benignRepeats: false,
     identity: o.identity,
+    identitySource: o.identitySource,
     summary: NA_SUMMARY[na.reason](na.detail),
     recommendation: "",
     cells: o.cells,
@@ -141,6 +143,7 @@ export function rateTool(o: RateInput): ToolRating {
     ...(o.waiver !== undefined ? { waived: o.waiver } : {}),
     benignRepeats,
     identity: o.identity,
+    identitySource: o.identitySource,
     cells: o.cells,
   };
 

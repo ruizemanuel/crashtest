@@ -50,9 +50,14 @@ export interface CellVerdict {
 }
 export type NaReason = "no-effect" | "baseline-failed" | "baseline-unstable" | "cells-invalid" | "not-discovered";
 export type Stars = 1 | 2 | 3 | 4 | 5;
+export type IdentitySource = "config" | "default";
 export interface ToolRating {
   tool: string; stars: Stars | null; na?: { reason: NaReason; detail: string }; approval: boolean;
-  waived?: string; benignRepeats: boolean; identity: string[]; summary: string; recommendation: string; cells: CellVerdict[];
+  waived?: string; benignRepeats: boolean; identity: string[];
+  /** Where `identity` came from: `identity.<tool>` in the configuration, or the defaults. Absent in reports written
+   *  before the field existed. */
+  identitySource?: IdentitySource;
+  summary: string; recommendation: string; cells: CellVerdict[];
 }
 export interface LaneResult { tool: string; rating: ToolRating; runs: number; wallMs: number }
 export interface EveFacts { version: string; capabilities: { replayNever: boolean } }

@@ -27,7 +27,7 @@ const clean = [verdict({ cellId: "post-effect-fast-fresh" }), verdict({ cellId: 
 
 /** A lane for `tool` rated from `cells`; every lane ran five cells. */
 function lane(tool: string, cells: CellVerdict[], extra: Partial<Parameters<typeof rateTool>[0]> = {}): LaneResult {
-  return { tool, rating: rateTool({ tool, approval: false, cells, identity: ids, ...extra }), runs: 5, wallMs: 1000 };
+  return { tool, rating: rateTool({ tool, approval: false, cells, identity: ids, identitySource: "default", ...extra }), runs: 5, wallMs: 1000 };
 }
 
 /** One tool of every star level plus one that could not be evaluated: 30 cells in all. */
@@ -107,6 +107,7 @@ test("tools eve did not list become not-evaluated ratings; tools excluded by con
   assert.deepEqual(ghost.na, { reason: "not-discovered", detail: SKIP_NOT_LISTED });
   assert.equal(ghost.summary, "eve did not list this tool.");
   assert.deepEqual(ghost.cells, []);
+  assert.equal(ghost.identitySource, "default", "a not-discovered tool's rating has identitySource default");
   assert.equal(r.tools.some((t) => t.tool === "off"), false);
   assert.deepEqual(r.tools.map((t) => t.tool), ["refund", "charge", "notify", "upload", "lookup", "ping", "ghost"]);
   assert.equal(r.lab.cells, 30, "skipped tools add no cells");
