@@ -109,6 +109,9 @@ that crashtest did not find, or one that it skips, is an error. The evidence sta
 The lane is also saved to `.crashtest/lanes/<tool>.json`, with the eve version it ran on, replacing an earlier lane
 of the same tool. `run` saves its lanes there too.
 
+Each lane copies the app into its own lab, `.crashtest/lab-lane-<tool>/`, so `lane` commands for different tools of
+one app can run at the same time. Two `lane` commands for the same tool cannot.
+
 ### `crashtest report`
 
 ```

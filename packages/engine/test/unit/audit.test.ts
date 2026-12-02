@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planOf, SECONDS_PER_CELL, selectTools } from "../../src/audit.ts";
+import { join } from "node:path";
+import { laneLabDir, planOf, SECONDS_PER_CELL, selectTools } from "../../src/audit.ts";
 import { SKIP_EXCLUDED, SKIP_NOT_LISTED, type Discovery } from "../../src/discover.ts";
 import { EngineError } from "../../src/errors.ts";
 import { CORE_CELLS } from "../../src/matrix.ts";
@@ -53,4 +54,12 @@ test("the plan gives every tool the core cells and estimates one run per cell", 
   assert.equal(SECONDS_PER_CELL, 15);
   assert.equal(plan.estimatedSeconds, 15 * 6 * 3);
   assert.equal(planOf({ ...DISCOVERY, tools: [] }).estimatedSeconds, 0);
+});
+
+test("laneLabDir is one directory per tool inside the output directory", () => {
+  const out = join("/a", ".crashtest");
+  assert.equal(laneLabDir(out, "send_email"), join(out, "lab-lane-send_email"));
+  assert.equal(laneLabDir(out, "a/b"), join(out, "lab-lane-a_b"));
+  assert.equal(laneLabDir(out, "x y.z"), join(out, "lab-lane-x_y_z"));
+  assert.notEqual(laneLabDir(out, "one"), laneLabDir(out, "two"));
 });

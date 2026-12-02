@@ -3,7 +3,7 @@
 // also lists framework default tools (bash, read_file, ...) that are not the user's to test.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
 import { configEnv, preloadedLabEnv, type Lab } from "./lab.ts";
@@ -98,14 +98,25 @@ function asSchema(value: unknown): JsonSchema | null {
 }
 
 /**
+ * The run directory of a lab's discovery: `<outDir>/runs/_discover` for the default lab, and
+ * `<outDir>/runs/_discover-<lab name>` for any other, so that the lanes of two tools, each in its own lab, can discover
+ * at the same time without wiping each other's run directory.
+ */
+export function discoverRunDir(lab: Lab): string {
+  const name = basename(lab.labDir);
+  const isDefault = resolve(lab.labDir) === resolve(lab.outDir, "lab");
+  return join(lab.outDir, "runs", isDefault ? DISCOVER_RUN : `${DISCOVER_RUN}-${name}`);
+}
+
+/**
  * Runs `eve info --json` in the lab and checks that the overlay took effect and that eve found no errors.
- * It runs with the preload (no crash point) in its own run directory, `<outDir>/runs/_discover`: eve can fetch
+ * It runs with the preload (no crash point) in its own run directory (see `discoverRunDir`): eve can fetch
  * at this point too (its model catalog), and no request may leave the lab. Telemetry is off (see `preloadedLabEnv`):
  * its detached flush process would keep the lab as its working directory, and on Windows the lab then cannot be wiped.
  * It gets the config's `env` like every cell, since an app module can need a variable just to load.
  */
 function readEveInfo(lab: Lab, config: CrashtestConfig): EveInfo {
-  const runDir = join(lab.outDir, "runs", DISCOVER_RUN);
+  const runDir = discoverRunDir(lab);
   rmSync(runDir, { recursive: true, force: true, maxRetries: 5 });
   mkdirSync(runDir, { recursive: true });
   const result = spawnSync(process.execPath, [lab.eveBin, "info", "--json"], {

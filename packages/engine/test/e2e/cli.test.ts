@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { laneLabDir } from "../../src/audit.ts";
 import { killPort, listenerPids } from "../../src/driver/ports.ts";
 import { CORE_CELLS } from "../../src/matrix.ts";
 import { renderBadge } from "../../src/report/badge.ts";
@@ -26,13 +27,13 @@ function readReport(): Report {
   return JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")) as Report;
 }
 
-/** Every per-tool run directory under `runs/` with its modification time; `_discover` is discovery's own. */
+/** Every per-tool run directory under `runs/` with its modification time; `_discover…` directories are discovery's own. */
 function cellRunDirs(): Record<string, number> {
   const runs = join(outDir, "runs");
   const found: Record<string, number> = {};
   if (!existsSync(runs)) return found;
   for (const tool of readdirSync(runs)) {
-    if (tool === "_discover") continue;
+    if (tool.startsWith("_discover")) continue;
     found[tool] = statSync(join(runs, tool)).mtimeMs;
     for (const cell of readdirSync(join(runs, tool))) found[`${tool}/${cell}`] = statSync(join(runs, tool, cell)).mtimeMs;
   }
@@ -76,8 +77,11 @@ test("smoke: report builds the agent report from saved lanes", E2E, async (t) =>
   for (const entry of ["package.json", "agent"]) cpSync(join(zooDir, entry), join(copy, entry), { recursive: true });
   t.after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 3 }));
 
-  const lane = await cli(t, ["lane", "--tool", "naive", "--app", copy]);
+  // --keep-lab shows where the lane copied the app: its own directory, so lanes of other tools can run at once.
+  const lane = await cli(t, ["lane", "--tool", "naive", "--app", copy, "--keep-lab"]);
   assert.equal(lane.code, 0, lane.stderr);
+  assert.ok(existsSync(join(laneLabDir(join(copy, ".crashtest"), "naive"), "agent")), "the lane copies the app into lab-lane-naive");
+  assert.ok(!existsSync(join(copy, ".crashtest", "lab")), "the lane leaves the shared lab directory alone");
   const saved = JSON.parse(readFileSync(join(copy, ".crashtest", "lanes", "naive.json"), "utf8")) as { lane: { runs: number } };
 
   const run = await cli(t, ["report", "--app", copy]);
