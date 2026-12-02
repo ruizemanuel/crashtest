@@ -1,14 +1,17 @@
 // The only module that calls the Vercel Board, always as the `crashtest` profile (the one the board extension uses,
 // so the claiming watch takes these tasks as its own). Tasks are found only among those this profile made: anyone who
 // can post in the channel can make a task with the same labels.
-import { board, type TaskInBatch } from "@vercel/board";
+import { board, createTasksInChunks, type TaskBatches, type TaskInBatch } from "@vercel/board";
 import { batchId, laneChannel } from "./board.ts";
 
 const team = () => board().as("crashtest");
 
-/** Writes an audit's task plan in one idempotent write: the same auditId makes nothing new. */
-export async function createLaneTasks(auditId: string, plan: TaskInBatch[]): Promise<{ lanes: number }> {
-  await team().tasks.createMany(laneChannel(auditId), plan, { id: batchId(auditId) });
+/**
+ * Writes an audit's task plan, idempotently: the same auditId makes nothing new. Vercel's board holds 100 items in
+ * one write (6 lanes and their report), so a longer plan goes in parts, each lane before the report that needs it.
+ */
+export async function createLaneTasks(auditId: string, plan: TaskInBatch[], batches: TaskBatches = team()): Promise<{ lanes: number }> {
+  await createTasksInChunks(batches, laneChannel(auditId), plan, { id: batchId(auditId) });
   return { lanes: plan.filter((task) => task.labels?.role === "lane").length };
 }
 
