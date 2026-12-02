@@ -29,18 +29,22 @@ The lane could not make the tool run once without a crash, so nothing was rated.
    repository's config.
 2. Write a whole config from that `config` that could make the baseline run: a scenario input for the tool, env
    values or fixtures for what it calls. Change only `scenarios`, `env`, `fixtures` and `auth`; keep every other key
-   as it is. Call `retry_lane` once with the `auditId`, the `tool` and the config as JSON text.
+   as it is. A scenario input is `scenarios.<tool>.input`, an object of the tool's input fields; `env` is an object
+   of strings; `fixtures` is an array of `{"method", "url", "status", "body"}`. Call `retry_lane` once with the
+   `auditId`, the `tool` and the config as JSON text. When the error asks for a value that neither the tool's file nor
+   the config holds (an id, a SKU, an account), do not make one up: skip the retry and go to step 4.
 3. When `retry_lane` returns a result other than `na: "baseline-failed"`, call `complete_task` with it as in step 3
    above.
-4. When the baseline still fails, call `block_task` with one concrete question for a person: a value, a scenario
-   input, or what the provider should answer. Never ask for a credential, a token or a secret. Then call
-   `notify_question` with the `auditId` and the `tool`, and end the turn with the question.
+4. When the baseline still fails, or this first `retry_lane` returned `error`, call `block_task` with one concrete
+   question for a person: a value, a scenario input, or what the provider should answer. Never ask for a credential,
+   a token or a secret. Then call `notify_question` with the `auditId` and the `tool`, and end the turn with the
+   question.
 5. When the turn resumes after the task is unblocked, call `lane_answer`.
    - With `answer`: put it into the config, call `retry_lane` again, then call `complete_task` with its result as in
      step 3 above (`baseline-failed` included).
    - With `skip: true`: call `complete_task` with `{"tool", "na": "skipped by a person", "runs": 0}`.
-6. Whenever `lane_context`, `retry_lane`, `notify_question` or `lane_answer` returns `error`, call `complete_task`
-   with `{"tool", "error"}`.
+6. Whenever `lane_context`, `notify_question` or `lane_answer` returns `error`, or `retry_lane` returns `error` after
+   the person's answer, call `complete_task` with `{"tool", "error"}`.
 
 ## 3. A report
 
