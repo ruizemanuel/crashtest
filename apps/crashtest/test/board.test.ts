@@ -4,11 +4,14 @@ import { disableTool } from "eve/tools";
 import {
   briefText,
   githubTargetOf,
+  handOffKey,
   lanePlan,
   lanesMode,
   laneTaskResult,
   mayManageWatches,
   parseBrief,
+  reportHandOffMessage,
+  sameRepository,
   type Brief,
   type GitHubTarget,
 } from "../agent/lib/board.ts";
@@ -100,4 +103,25 @@ test("the board tools a GitHub session could misuse are disabled", async () => {
     const mod = (await import(`../agent/tools/board__${name}.ts`)) as { default: unknown };
     assert.deepEqual(mod.default, disableTool(), name);
   }
+});
+
+test("the hand-off idempotency key depends only on the audit and kind", () => {
+  assert.equal(handOffKey("report", AUDIT), handOffKey("report", AUDIT));
+  assert.equal(handOffKey("report", AUDIT), "crashtest:report:a0123456789ab");
+  assert.notEqual(handOffKey("report", AUDIT), handOffKey("question", AUDIT, "send_email"));
+  assert.equal(handOffKey("question", AUDIT, "send_email"), "crashtest:question:a0123456789ab:send_email");
+});
+
+test("reportHandOffMessage names the audit twice and aggregate_report", () => {
+  assert.equal(
+    reportHandOffMessage(AUDIT),
+    "The lanes of audit a0123456789ab are done. Call aggregate_report with auditId a0123456789ab, then reply as step 5 of the audit-coordinator skill says.",
+  );
+});
+
+test("sameRepository compares owner/repo without case", () => {
+  assert.equal(sameRepository("Ruiz/Repo", "ruiz/repo"), true);
+  assert.equal(sameRepository("a/b", "a/c"), false);
+  assert.equal(sameRepository("a/b", undefined), false);
+  assert.equal(sameRepository("a/b", 7), false);
 });

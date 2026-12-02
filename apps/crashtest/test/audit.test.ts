@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { auditTarget, errorLine, labSetupError, laneSummary, reportSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
+import { auditTarget, errorLine, failedLanesOf, labSetupError, laneSummary, reportRuns, reportSummary, selectTools, type LaneJson } from "../agent/lib/audit.ts";
 import { allowedOwners, engineRef } from "../agent/lib/config.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
@@ -96,4 +96,21 @@ test("labSetupError tells a clone failure from a Sandbox error", () => {
   assert.doesNotMatch(long, /public repositories/);
   assert.ok(long.length < 360, `${long.length} chars`);
   assert.equal(labSetupError("o/r", "boom"), "could not set up a lab for o/r: boom.");
+});
+
+test("failedLanesOf lists planned tools whose lane failed", () => {
+  const states = { a: { state: "done" }, b: { state: "failed", error: "x" }, d: { state: "running" }, e: { state: "lost" } };
+  assert.deepEqual(failedLanesOf(["a", "b", "c", "d", "e"], states), [
+    { tool: "b", error: "x" },
+    { tool: "c", error: "the lane never ran" },
+    { tool: "d", error: "the lane did not finish" },
+    { tool: "e", error: "the lab restarted before the lane finished" },
+  ]);
+  assert.deepEqual(failedLanesOf(["a"], states), []);
+});
+
+test("reportRuns reads the runs the report counted", () => {
+  assert.equal(reportRuns({ lab: { cells: 37 } }), 37);
+  assert.equal(reportRuns({}), 0);
+  assert.equal(reportRuns(null), 0);
 });

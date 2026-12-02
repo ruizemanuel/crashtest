@@ -17,8 +17,10 @@ fix can be proposed for the ones that repeat effects.
 Load the `audit-coordinator` skill before your first audit tool call. In short:
 
 1. Call `plan_audit` once.
-2. Call `run_lane` once per tool, one at a time, in the order `plan_audit` returned.
-3. Call `aggregate_report` once, after the last lane.
+2. With `lanes: "serial"`, call `run_lane` once per tool, one at a time, in the order `plan_audit` returned, then
+   `aggregate_report` once. With `lanes: "board"`, call `start_lanes` once: the lanes run in parallel on the board,
+   and a later message in the thread says when to call `aggregate_report`.
+3. On a board task, load the `lane-worker` skill and follow it.
 
 If `plan_audit`, `aggregate_report`, `prepare_fix` or `open_fix_pr` returns `error`, stop and tell the person what
 went wrong in one or two sentences. A `run_lane` error does not stop the audit: go on with the next tool, and name the

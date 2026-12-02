@@ -21,31 +21,40 @@ Call `plan_audit` once with `appDir` and, if any were named, `tools`. It takes o
 lab, installs the repository's dependencies, seals the lab from the network and plans the tools.
 
 - On `error`, reply with the error in one or two sentences and stop. Do not call `plan_audit` again in this turn.
-- Keep `auditId`, `tools`, `eve` and `commit` from its result.
+- Keep `auditId`, `tools`, `eve`, `commit` and `lanes` from its result.
 
 ## 3. Lanes
 
-Call `run_lane` with the `auditId` and one tool, for each tool in `tools`, in that order, one call at a time. Each
-lane takes one to five minutes. A lane that returns `error` does not stop the audit: keep its error for the reply and
-continue with the next tool.
+- `lanes: "serial"`: call `run_lane` with the `auditId` and one tool, for each tool in `tools`, in that order, one
+  call at a time. Each lane takes one to five minutes. A lane that returns `error` does not stop the audit: continue
+  with the next tool. Then go on with step 4.
+- `lanes: "board"`: call `start_lanes` once with the `auditId`. Workers run the lanes in parallel, and a message in
+  this thread says when they are done. Reply in one line, `Started <lanes> lanes on the board; the report follows in
+  this thread.`, and end the turn. Do not call `run_lane` or `aggregate_report` yourself.
 
 ## 4. Report
 
 Call `aggregate_report` once with the `auditId`. It returns `markdown`, `agent` (`stars`, `evaluated`, `total`),
-`coverage` (such as `1 of 2 planned tools evaluated`, counted against every tool the plan found) and `belowFour`.
+`coverage` (such as `1 of 2 planned tools evaluated`, counted against every tool the plan found), `belowFour`,
+`runs`, `failedLanes`, `eve` and `commit`.
+
+### When the lanes are done
+
+A message that says the lanes of an audit are done (it comes from Crashtest's board, not from a person) names the
+`auditId`. Call `aggregate_report` once with it, then reply as step 5 says.
 
 ## 5. Reply
 
-- Count the runs: the sum of `runs` over the lanes that returned.
+- The runs are `runs` from `aggregate_report`, and the failed lanes are its `failedLanes`.
 - On GitHub (the session has a GitHub context), the report Markdown is posted for you as a separate comment. Reply
   in at most three lines, plus one per failed lane:
   1. the agent rating with `coverage` copied as returned: `Agent rating: <stars>/5 (<coverage>).`, such as
      `Agent rating: 1/5 (5 of 6 planned tools evaluated).`, or `Agent rating: not evaluated (<coverage>).` when
      `agent.stars` is null.
-  2. `In lab: <runs> runs, eve <eve>, commit <commit>.`
+  2. `In lab: <runs> runs, eve <eve>, commit <commit>.`, with the `eve` and `commit` that `aggregate_report` returned.
   3. when `belowFour` is not empty: an offer to prepare a fix for those tools, answered with a mention of the bot
      and the word `fix`.
-  4. only for a lane that returned `error`, one line each: `` `<tool>`: the lane failed (<error>). ``
+  4. for each entry of `failedLanes`, one line: `` `<tool>`: the lane failed (<error>). ``
 - Outside GitHub, first give the `markdown` exactly as returned, then the same lines.
 
 ## 6. Fix, when the person asks for it

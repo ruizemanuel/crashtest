@@ -29,7 +29,7 @@ test("eve info lists exactly the audit tools and no default tools", { timeout: 1
   assert.equal(info.status, "ready", JSON.stringify(info.diagnostics));
   // Of the board extension, only the admin-only watch tools and no_reply stay; the task tools appear only while a
   // board session holds a task.
-  assert.deepEqual(names(info.tools), ["aggregate_report", "board__no_reply", "board__unwatch", "board__watch", "board__watches", "open_fix_pr", "plan_audit", "prepare_fix", "run_lane"]);
+  assert.deepEqual(names(info.tools), ["aggregate_report", "board__no_reply", "board__unwatch", "board__watch", "board__watches", "hand_off_report", "open_fix_pr", "plan_audit", "prepare_fix", "run_lane", "start_lanes"]);
   const skills = names(info.skills);
   assert.ok(skills.includes("audit-coordinator"), skills.join(", "));
   assert.ok(skills.includes("report-style"), skills.join(", "));

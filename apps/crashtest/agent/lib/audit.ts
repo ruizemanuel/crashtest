@@ -101,3 +101,31 @@ export function errorLine(stderr: string): string {
   const line = lines.findLast((candidate) => candidate.startsWith("crashtest: ")) ?? lines.at(-1) ?? "no error output";
   return line.slice(0, 300);
 }
+
+/**
+ * The planned tools whose lane did not end with a result, each with why: the coordinator no longer sees each lane's
+ * answer when the lanes run on the board.
+ */
+export function failedLanesOf(planned: string[], states: Record<string, { state: string; error?: string }>): { tool: string; error: string }[] {
+  const failed: { tool: string; error: string }[] = [];
+  for (const tool of planned) {
+    const lane = states[tool];
+    if (lane?.state === "done") continue;
+    const error =
+      lane === undefined || lane.state === "absent"
+        ? "the lane never ran"
+        : lane.state === "running"
+          ? "the lane did not finish"
+          : lane.state === "lost"
+            ? "the lab restarted before the lane finished"
+            : (lane.error ?? "the lane failed");
+    failed.push({ tool, error });
+  }
+  return failed;
+}
+
+/** The runs the report counted: its `lab.cells`, which the engine sums over the lanes' runs. */
+export function reportRuns(report: unknown): number {
+  const cells = (report as { lab?: { cells?: unknown } } | null)?.lab?.cells;
+  return typeof cells === "number" && Number.isInteger(cells) && cells >= 0 ? cells : 0;
+}

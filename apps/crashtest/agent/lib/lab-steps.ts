@@ -69,8 +69,9 @@ export async function startPlanJob(auditId: string): Promise<{ ok: true } | Fail
 export async function finishPlan(
   auditId: string,
   requested: string[] | undefined,
+  auth: { authenticator?: string; attributes?: Record<string, unknown> } | undefined,
 ): Promise<
-  | { ok: true; auditId: string; repository: string; commit: string; appDir: string; eve: string; tools: string[]; skipped: { name: string; reason: string }[]; estimatedMinutes: number }
+  | { ok: true; auditId: string; repository: string; commit: string; appDir: string; eve: string; tools: string[]; skipped: { name: string; reason: string }[]; estimatedMinutes: number; lanes: "board" | "serial" }
   | Failure
 > {
   "use step";
@@ -78,6 +79,7 @@ export async function finishPlan(
   if ("ok" in lab) return lab;
   const { jobStatus } = await import("./lab.ts");
   const { selectTools } = await import("./audit.ts");
+  const { lanesMode } = await import("./board.ts");
   const status = await jobStatus(lab.box, "plan");
   const plan = JSON.parse(status.stdout ?? "") as { eve: { version: string }; tools: { name: string }[]; skipped: { name: string; reason: string }[] };
   const planned = plan.tools.map((tool) => tool.name);
@@ -101,6 +103,8 @@ export async function finishPlan(
     skipped: plan.skipped,
     // One lane is six cells of about 15 s each, before confirmation runs.
     estimatedMinutes: Math.max(1, Math.ceil((tools.length * 6 * 15) / 60)),
+    // The code decides the mode, never the model: board only with CRASHTEST_LANES=board in a GitHub thread.
+    lanes: lanesMode(process.env, auth),
   };
 }
 
@@ -142,18 +146,49 @@ export async function startReportJob(auditId: string): Promise<{ ok: true } | Fa
 }
 
 export async function readReport(auditId: string): Promise<
-  | { ok: true; auditId: string; markdown: string; agent: { stars: number | null; evaluated: number; total: number }; belowFour: string[]; planned: number; coverage: string }
+  | {
+      ok: true;
+      auditId: string;
+      markdown: string;
+      agent: { stars: number | null; evaluated: number; total: number };
+      belowFour: string[];
+      planned: number;
+      coverage: string;
+      runs: number;
+      failedLanes: { tool: string; error: string }[];
+      eve: string;
+      commit: string;
+    }
   | Failure
 > {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
-  const { reportSummary } = await import("./audit.ts");
+  const { errorLine, failedLanesOf, reportRuns, reportSummary } = await import("./audit.ts");
+  const { jobStatus } = await import("./lab.ts");
   const dir = `${lab.spec.appDir}/.crashtest`;
   const markdown = await lab.box.readText(`${dir}/report.md`);
   const json = await lab.box.readText(`${dir}/report.json`);
   if (markdown === null || json === null) return { ok: false, error: `the report of audit ${auditId} is missing` };
-  return { ok: true, auditId, markdown, ...reportSummary(JSON.parse(json), await savedPlan(lab.box)) };
+  const plan = await savedPlan(lab.box);
+  const report = JSON.parse(json) as unknown;
+  const tools = plan?.tools ?? [];
+  const states: Record<string, { state: string; error?: string }> = {};
+  for (const tool of tools) {
+    const status = await jobStatus(lab.box, `lane-${tool}`);
+    states[tool] = status.state === "failed" ? { state: "failed", error: errorLine(status.stderrTail ?? "") } : { state: status.state };
+  }
+  // The board's report hand-off reaches the coordinator in a later turn, so the lab conditions come with the report.
+  return {
+    ok: true,
+    auditId,
+    markdown,
+    ...reportSummary(report, plan),
+    runs: reportRuns(report),
+    failedLanes: failedLanesOf(tools, states),
+    eve: plan?.eve ?? "",
+    commit: (plan?.commit ?? "").slice(0, 7),
+  };
 }
 
 /** Stops the lab's compute; its files stay for a fix. */

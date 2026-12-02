@@ -175,11 +175,21 @@ export function handOffKey(kind: "report" | "question", auditId: string, tool?: 
 
 /** The caller a hand-off brings to the GitHub thread: Crashtest's board service, with the thread's own attributes. */
 export function handOffAuth(target: GitHubTarget, auditId: string) {
-  const number = target.kind === "issue" ? { issue_number: String(target.number) } : { pull_request_number: String(target.number) };
+  const number: Record<string, string> = target.kind === "issue" ? { issue_number: String(target.number) } : { pull_request_number: String(target.number) };
   return {
     authenticator: "crashtest-board",
     principalType: "service" as const,
     principalId: "crashtest:board",
     attributes: { repository: `${target.owner}/${target.repo}`, ...number, crashtest_audit_id: auditId },
   };
+}
+
+/** Whether two `owner/repo` names are the same repository (GitHub ignores case); false for anything but a string. */
+export function sameRepository(a: string, b: unknown): boolean {
+  return typeof b === "string" && b !== "" && a.toLowerCase() === b.toLowerCase();
+}
+
+/** What the report task sends the GitHub thread when every lane is done. */
+export function reportHandOffMessage(auditId: string): string {
+  return `The lanes of audit ${auditId} are done. Call aggregate_report with auditId ${auditId}, then reply as step 5 of the audit-coordinator skill says.`;
 }
