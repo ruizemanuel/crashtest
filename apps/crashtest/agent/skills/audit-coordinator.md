@@ -54,7 +54,9 @@ A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a
 
 1. Take the `auditId` and `belowFour` of the last `aggregate_report` in this conversation. The tools are the ones the
    person named, else `belowFour`; at most 3. If `belowFour` is empty, say there is nothing to fix and stop.
-2. Call `prepare_fix` once with the `auditId` and those tools. It takes several minutes.
+2. Call `prepare_fix` once with the `auditId` and those tools. It takes several minutes. A tool whose identity
+   fields the repository's `crashtest.config.json` declares is fixed with those fields, and the `fixer` is not asked
+   about it; each result's `identitySource` says where its fields came from (`config`, `fixer` or `default`).
 3. On `error`, reply with it in one or two sentences and stop.
 4. When at least one result has `improved: true` and none has `worse: true`, call `open_fix_pr` right away with the
    `auditId`, the `results` array and the `files` array exactly as `prepare_fix` returned them. eve posts the approval request in the

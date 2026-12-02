@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approverOf, baseIsOnDefault, fixMatches, fixNotes, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
+import { approverOf, baseIsOnDefault, fixerTools, fixMatches, fixNotes, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
-function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | "ledger-guard" | null; afterStars?: number; afterCells?: string[] } = {}) {
+function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | "ledger-guard" | null; afterStars?: number; afterCells?: string[]; identitySource?: string } = {}) {
   const cells = (kinds: string[]) => ["post-effect-fast-stable", "post-effect-fast-fresh", "post-effect-slow", "post-settle"].map((cellId, i) => ({ cellId, kind: kinds[i] ?? "clean" }));
   const before = { tool: "refund_payment", stars: over.beforeStars === undefined ? 1 : over.beforeStars, cells: cells(["dup", "dup", "dup", "dup"]) };
   const candidate = (strategy: string) => ({
@@ -19,6 +19,7 @@ function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | 
   return {
     tool: "refund_payment",
     identity: ["chargeId", "amount", "reason"],
+    ...(over.identitySource === undefined ? {} : { identitySource: over.identitySource }),
     before,
     candidates: [candidate("upstream-key"), candidate("ledger-guard")],
     chosen: chosen === null ? null : candidate(chosen),
@@ -28,7 +29,8 @@ function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | 
 
 const FILES = ["examples/acme-support/agent/lib/crashtest-idempotency.generated.ts", "examples/acme-support/agent/tools/refund_payment.ts"];
 
-const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0" };
+const IDENTITY = { identity: ["chargeId", "amount", "reason"], identitySource: "default" } as const;
+const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0", identity: [...IDENTITY.identity], identitySource: IDENTITY.identitySource };
 
 test("read_source refuses paths outside the app dir", () => {
   for (const bad of ["../x", "/etc/passwd", "a/../../x", ".env.local", "agent/.env", "C:\\x", "\\\\server\\x", "", "a\\..\\b", "agent/../../x"]) {
@@ -41,12 +43,34 @@ test("read_source refuses paths outside the app dir", () => {
 
 test("fixResultOf reads before, after, strategy, improved and worse", () => {
   assert.deepEqual(fixResultOf(outcome(), "refund_payment"), IMPROVED);
-  assert.deepEqual(fixResultOf(outcome({ chosen: null }), "refund_payment"), { tool: "refund_payment", before: 1, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null });
+  assert.deepEqual(fixResultOf(outcome({ chosen: null }), "refund_payment"), { tool: "refund_payment", before: 1, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null, identity: ["chargeId", "amount", "reason"], identitySource: "default" });
   // A chosen candidate with fewer stars, or a cell that got worse than before, is worse.
   assert.equal(fixResultOf(outcome({ beforeStars: 3, afterStars: 2 }), "refund_payment").worse, true);
   assert.equal(fixResultOf(outcome({ beforeStars: 4, afterStars: 5, afterCells: ["clean", "invalid"] }), "refund_payment").worse, true);
   assert.throws(() => fixResultOf(outcome(), "send_email"), /send_email/);
   assert.throws(() => fixResultOf({ nope: true }, "refund_payment"), /refund_payment/);
+});
+
+test("fixerTools leaves out tools whose identity comes from the config", () => {
+  const report = { tools: [{ tool: "a", identitySource: "config" }, { tool: "b", identitySource: "default" }, { tool: "c" }] };
+  assert.deepEqual(fixerTools(report, ["a", "b", "c"]), ["b", "c"]);
+  assert.deepEqual(fixerTools(report, ["a"]), []);
+  assert.deepEqual(fixerTools(report, ["missing"]), ["missing"]);
+});
+
+test("fixResultOf reads the identity and maps flag to fixer", () => {
+  const fromFlag = fixResultOf(outcome({ identitySource: "flag" }), "refund_payment");
+  assert.deepEqual([fromFlag.identity, fromFlag.identitySource], [["chargeId", "amount", "reason"], "fixer"]);
+  assert.equal(fixResultOf(outcome({ identitySource: "config" }), "refund_payment").identitySource, "config");
+  assert.equal(fixResultOf(outcome({ identitySource: "default" }), "refund_payment").identitySource, "default");
+  assert.equal(fixResultOf(outcome({ identitySource: "config", chosen: null }), "refund_payment").identitySource, "config");
+});
+
+test("a fix result without identitySource reads as default", () => {
+  assert.equal(fixResultOf(outcome(), "refund_payment").identitySource, "default");
+  assert.equal(fixResultOf(outcome({ identitySource: "something new" }), "refund_payment").identitySource, "default");
+  const { identity: _identity, ...withoutIdentity } = outcome();
+  assert.deepEqual(fixResultOf(withoutIdentity, "refund_payment").identity, []);
 });
 
 test("open_fix_pr refuses when no tool improved", () => {
@@ -123,7 +147,7 @@ test("prBody has the marker, one line per tool, the lab line and no @", () => {
   assert.equal(prTitle(["refund_payment", "send_email"]), "Crash-safety fix for `refund_payment`, `send_email`");
   const body = prBody({
     auditId: "a0123456789ab",
-    results: [IMPROVED, { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0" }],
+    results: [IMPROVED, { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0", identity: ["to", "orderId"], identitySource: "fixer" }],
     notes: ["Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked."],
     runs: 15,
     eve: "1.5.0",

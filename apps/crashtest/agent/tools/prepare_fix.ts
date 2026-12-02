@@ -9,9 +9,10 @@ const IDENTITY = z.object({
 
 export default defineWorkflowTool({
   description:
-    "Prepare a crash-safety fix in the audit's lab for up to 3 tools rated below 4 stars: the fixer picks each tool's " +
-    "identity fields, then Crashtest patches the tool and crashes it again. Returns each tool's stars before and after " +
-    "and the changed files. Takes several minutes. Opens no pull request.",
+    "Prepare a crash-safety fix in the audit's lab for up to 3 tools rated below 4 stars: each tool's identity fields " +
+    "come from the repository's crashtest.config.json, else the fixer picks them; then Crashtest patches the tool and " +
+    "crashes it again. Returns each tool's stars before and after, its identity and the changed files. Takes several " +
+    "minutes. Opens no pull request.",
   inputSchema: z.object({
     auditId: z.string().describe("The auditId of the audit whose report rated these tools."),
     tools: z.array(z.string()).describe("1 to 3 tools from the report's belowFour list."),
@@ -26,16 +27,23 @@ export default defineWorkflowTool({
     const targets = await fixTargets(auditId, tools);
     if (!targets.ok) return fail(targets.error);
 
-    const response = await ctx.agent("fixer").send(targets.message, { outputSchema: IDENTITY });
-    const answer = await response.result();
-    if (answer.status !== "completed" || answer.data === undefined) {
-      return fail(`the fixer did not choose the identity fields: ${answer.status === "failed" ? answer.error.message : answer.status}`);
+    // The fixer chooses only the identities the repository's config does not declare; the engine reads the others.
+    const chosen = new Map<string, string[]>();
+    if (targets.fixerTools.length > 0) {
+      const response = await ctx.agent("fixer").send(targets.message, { outputSchema: IDENTITY });
+      const answer = await response.result();
+      if (answer.status !== "completed" || answer.data === undefined) {
+        return fail(`the fixer did not choose the identity fields: ${answer.status === "failed" ? answer.error.message : answer.status}`);
+      }
+      for (const tool of targets.fixerTools) {
+        const choice = answer.data.tools.find((entry) => entry.tool === tool);
+        if (choice === undefined) return fail(`the fixer chose no identity fields for ${tool}`);
+        chosen.set(tool, choice.identity);
+      }
     }
 
     for (const tool of targets.tools) {
-      const choice = answer.data.tools.find((entry) => entry.tool === tool);
-      if (choice === undefined) return fail(`the fixer chose no identity fields for ${tool}`);
-      const started = await startFixJob(auditId, tool, choice.identity);
+      const started = await startFixJob(auditId, tool, chosen.get(tool) ?? null);
       if (!started.ok) return fail(started.error);
       const job = `fix-${tool}`;
       let fix = await jobState(auditId, job);
@@ -51,6 +59,7 @@ export default defineWorkflowTool({
     const collected = await collectFix(auditId, targets.tools);
     if (!collected.ok) return fail(collected.error);
     const { ok: _ok, ...output } = collected;
-    return { ...output, identities: answer.data.tools };
+    const identities = output.results.map(({ tool, identity, identitySource }) => ({ tool, identity, identitySource }));
+    return { ...output, identities };
   },
 });

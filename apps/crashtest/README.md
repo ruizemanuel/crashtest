@@ -63,8 +63,10 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
    it is sealed and holds no credentials, its results are only reported, and its patch reaches the repository only
    as a pull request that a person approved.
 
-The fix's identity fields (the input fields that identify one business operation) are chosen by the `fixer`
-subagent, which reads the tool sources from the lab through a read-only tool and has no shell. The pull request
+The fix's identity fields (the input fields that identify one business operation) come from the repository's
+`crashtest.config.json` when it declares them for the tool; the agent then does not ask the `fixer`. For the other
+tools they are chosen by the `fixer` subagent, which reads the tool sources from the lab through a read-only tool and
+has no shell. The pull request
 commits only the files the engine's patches wrote, and the approval request lists them. It is created by the GitHub
 channel through the REST API, with the App's installation token, only when the audited commit is on the default
 branch, and once per audit: the branch is

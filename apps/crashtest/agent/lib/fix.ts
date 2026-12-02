@@ -16,6 +16,12 @@ export const fixResultSchema = z.object({
   eve: z.string().nullable(),
 });
 
+/** What open_fix_pr is told about a tool's fix: the fields the guard compares with the lab. */
+export type FixSummary = z.infer<typeof fixResultSchema>;
+
+/** Where a fix's identity fields came from: the repository's crashtest.config.json, the fixer, or the defaults. */
+export type IdentitySource = "config" | "fixer" | "default";
+
 export interface FixResult {
   tool: string;
   before: number | null;
@@ -26,6 +32,9 @@ export interface FixResult {
   /** The runs of the chosen candidate's lane, and the eve version of its lab (for the PR's lab line). */
   runs: number;
   eve: string | null;
+  /** The fields the op-key is built from, and where they came from. */
+  identity: string[];
+  identitySource: IdentitySource;
 }
 
 interface RatingJson {
@@ -35,8 +44,21 @@ interface RatingJson {
 
 interface FixOutcomeJson {
   tool: string;
+  identity?: unknown;
+  identitySource?: unknown;
   before: RatingJson;
   chosen: { strategy: string; after?: RatingJson; runs?: number; eveVersion?: string } | null;
+}
+
+/** The engine's identity source as the agent names it: `--identity` is how the fixer's choice reaches the engine. */
+const SOURCES: Record<string, IdentitySource> = { flag: "fixer", config: "config", default: "default" };
+
+/**
+ * The requested tools whose identity the fixer must choose: those the report does not say come from the repository's
+ * crashtest.config.json (whose identity the engine then uses as it is).
+ */
+export function fixerTools(report: { tools: { tool: string; identitySource?: string }[] }, tools: string[]): string[] {
+  return tools.filter((tool) => report.tools.find((entry) => entry.tool === tool)?.identitySource !== "config");
 }
 
 /** How bad a cell verdict is, as the engine orders them. */
@@ -63,15 +85,18 @@ export function fixResultOf(json: unknown, tool: string): FixResult {
   if (!isOutcome(json, tool)) throw new Error(`the fix output is not a crashtest fix result for ${tool}`);
   const before = json.before.stars;
   const chosen = json.chosen;
-  if (chosen === null) return { tool, before, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null };
+  // An engine older than the identity source wrote neither field reliably: its identity reads as the defaults.
+  const identity = Array.isArray(json.identity) ? json.identity.filter((field): field is string => typeof field === "string") : [];
+  const identitySource = (typeof json.identitySource === "string" && Object.hasOwn(SOURCES, json.identitySource) ? SOURCES[json.identitySource] : undefined) ?? "default";
+  if (chosen === null) return { tool, before, after: null, strategy: null, improved: false, worse: false, runs: 0, eve: null, identity, identitySource };
   const after = chosen.after?.stars ?? null;
   const improved = before !== null && after !== null && after > before;
   const worse = after === null || (before !== null && after < before) || (chosen.after !== undefined && cellWorse(json.before, chosen.after));
-  return { tool, before, after, strategy: chosen.strategy, improved, worse, runs: chosen.runs ?? 0, eve: chosen.eveVersion ?? null };
+  return { tool, before, after, strategy: chosen.strategy, improved, worse, runs: chosen.runs ?? 0, eve: chosen.eveVersion ?? null, identity, identitySource };
 }
 
 /** Same tools in the same order, with the same stars and strategies. */
-export function fixMatches(claimed: FixResult[], lab: FixResult[]): boolean {
+export function fixMatches(claimed: FixSummary[], lab: FixSummary[]): boolean {
   return (
     claimed.length === lab.length &&
     claimed.every((c, i) => {
@@ -86,8 +111,8 @@ export function fixMatches(claimed: FixResult[], lab: FixResult[]): boolean {
  * improved and none got worse.
  */
 export function openFixGuard(
-  claimed: { results: FixResult[]; files: string[] },
-  lab: { results: FixResult[]; files: string[] },
+  claimed: { results: FixSummary[]; files: string[] },
+  lab: { results: FixSummary[]; files: string[] },
 ): { ok: true } | { ok: false; error: string } {
   if (!fixMatches(claimed.results, lab.results)) return { ok: false, error: "the fix summary does not match the lab's fix result; run prepare_fix again" };
   const named = [...new Set(claimed.files)].sort();
