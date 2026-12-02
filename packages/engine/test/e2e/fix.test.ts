@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { laneLabDir } from "../../src/audit.ts";
 import { fixTool, type FixOutcome } from "../../src/fix/fix.ts";
 import { hashTree, zooDir } from "./helpers.ts";
 
@@ -45,7 +46,10 @@ test("fix: ledger-guard takes naive from 1 to 5 stars in the lab and leaves the 
   assert.deepEqual(recorded, JSON.parse(JSON.stringify(outcome)), "naive.json records the outcome");
 
   assert.equal(hashTree(zooDir, SOURCE_SKIP), source, "the zoo's own files are unchanged");
-  for (const lab of ["lab", "lab-fix-upstream-key", "lab-fix-ledger-guard"]) assert.ok(!existsSync(join(outDir, lab)), `${lab} is removed`);
+  // The labs the fix made: the before lane's own lab and one per candidate.
+  for (const lab of [laneLabDir(outDir, "naive"), join(outDir, "lab-fix-upstream-key"), join(outDir, "lab-fix-ledger-guard")]) {
+    assert.ok(!existsSync(lab), `${lab} is removed`);
+  }
 });
 
 test("fix: ledger-guard guards the function inside a wrapped execute and takes wrapped_naive from 1 to 5 stars", E2E, async (t) => {

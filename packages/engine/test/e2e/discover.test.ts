@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { removeLab } from "../../src/lab.ts";
 import { hashTree, prepareLab, tool, zooDir } from "./helpers.ts";
 
-test("smoke: discover the zoo", { timeout: 900_000 }, async () => {
+test("smoke: discover the zoo", { timeout: 900_000 }, async (t) => {
   const before = hashTree(zooDir, ["node_modules", ".crashtest", ".eve"]);
   const { lab, discovery } = await prepareLab(zooDir);
+  // The shard's later files share the zoo's output directory: leave no lab behind.
+  t.after(() => removeLab(lab));
   assert.deepEqual(discovery.tools.map((t) => t.name), [
     "approval_naive",
     "benign_labels",
