@@ -60,7 +60,7 @@ export function applyLedgerGuard(appDir: string, tool: ToolInfo, identity: strin
       notApplied("execute is synchronous and declares its return type, which the guard would turn into a Promise");
     }
     const binding = bindIdentity(source, fn, identity);
-    return [...binding.edits, guardBody(source, fn, binding.key), importEdit(source, LEDGER_GUARD_NAMES)];
+    return [...binding.edits, ...guardBody(source, fn, binding.key), importEdit(source, LEDGER_GUARD_NAMES)];
   });
 }
 
@@ -461,7 +461,8 @@ function bindIdentity(source: Source, fn: Execute, identity: string[]): Binding 
   reads.add(ctx);
   if (addedParameters.length > 0) edits.push(appendParameters(source, fn, addedParameters));
 
-  const properties = fields.map((field) => {
+  // Sorted, as a linter's sort-keys rule wants them; the op-key does not depend on the order.
+  const properties = fields.toSorted().map((field) => {
     const value = values.get(field)!;
     return value === field ? field : `${propertyKey(field)}: ${value}`;
   });
@@ -542,21 +543,33 @@ const LITERAL_KINDS = new Set([
   SyntaxKind.TemplateTail,
 ]);
 
-/** Moves the body of `execute` into the function `once` runs, one indentation level deeper. */
-function guardBody(source: Source, fn: Execute, key: string): Edit {
+/**
+ * Moves the body of `execute` into the function `once` runs. An arrow function becomes
+ * `(…) => once(…, async () => <its body as it was>)`, without `async` of its own: `once` already returns a Promise.
+ * A method or a function expression gets `return once(…);` with its statements one indentation level deeper.
+ */
+function guardBody(source: Source, fn: Execute, key: string): Edit[] {
   const wrapper = `once(${key}, defaultStore(), async () => `;
   const body = fn.getBody();
   if (!body) notApplied("execute has no body");
-  if (!Node.isBlock(body)) {
-    const value = Node.isParenthesizedExpression(body) ? body.getText() : `(${body.getText()})`;
-    return { start: body.getStart(), end: body.getEnd(), text: `${wrapper}${value})` };
+  if (Node.isArrowFunction(fn)) {
+    const value = Node.isBlock(body) || Node.isParenthesizedExpression(body) ? body.getText() : `(${body.getText()})`;
+    const edits: Edit[] = [{ start: body.getStart(), end: body.getEnd(), text: `${wrapper}${value})` }];
+    const modifier = fn.getModifiers().find((m) => m.getKind() === SyntaxKind.AsyncKeyword);
+    if (modifier) {
+      INDENT.lastIndex = modifier.getEnd();
+      INDENT.exec(source.text);
+      edits.push({ start: modifier.getStart(), end: INDENT.lastIndex, text: "" });
+    }
+    return edits;
   }
+  if (!Node.isBlock(body)) notApplied("execute has no block body");
 
   const { text, eol } = source;
   const open = body.getStart();
   const close = body.getEnd() - 1;
   const inner = text.slice(open + 1, close);
-  if (!inner.includes("\n")) return { start: open, end: close + 1, text: `{ return ${wrapper}{${inner}}); }` };
+  if (!inner.includes("\n")) return [{ start: open, end: close + 1, text: `{ return ${wrapper}{${inner}}); }` }];
 
   // The statements keep their own lines; each line moves one level deeper unless it is blank or starts inside a
   // string or template literal, whose text must not change.
@@ -578,7 +591,7 @@ function guardBody(source: Source, fn: Execute, key: string): Edit {
   const statements = inner
     .trimEnd()
     .replace(/\n(?![ \t]*(?:\r?\n|\r?$))/g, (newline, at: number) => (inLiteral(open + 1 + at + 1) ? newline : newline + unit));
-  return { start: open, end: close + 1, text: `{${eol}${indent}return ${wrapper}{${statements}${eol}${indent}});${eol}${closeIndent}}` };
+  return [{ start: open, end: close + 1, text: `{${eol}${indent}return ${wrapper}{${statements}${eol}${indent}});${eol}${closeIndent}}` }];
 }
 
 // ---------------------------------------------------------------- upstream-key

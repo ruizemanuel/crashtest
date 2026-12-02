@@ -36,7 +36,7 @@ export default defineTool({
   description: "Send an order notification to a customer.",
   inputSchema: z.object({ to: z.string(), orderId: z.string(), text: z.string() }),
   async execute(input, ctx) {
-    return once(opKey(ctx, { to: input.to, orderId: input.orderId }), defaultStore(), async () => {
+    return once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => {
       const response = await fetch("https://api.acme-notify.test/v1/messages", {
         method: "POST",
         body: JSON.stringify({ ...input, turnId: ctx.session.turn.id }),
@@ -74,7 +74,7 @@ export default defineTool({
   async execute(input, ctx) {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { "content-type": "application/json", "Idempotency-Key": opKey(ctx, { to: input.to, orderId: input.orderId }) },
+      headers: { "content-type": "application/json", "Idempotency-Key": opKey(ctx, { orderId: input.orderId, to: input.to }) },
       body: JSON.stringify({ from: "shop@acme.test", to: input.to, subject: \`Order \${input.orderId}\`, text: input.text }),
     });
     return (await response.json()) as Record<string, unknown>;
@@ -149,7 +149,7 @@ test("ledger-guard wraps a method's body in once() keyed on the identity fields 
   const result = applyLedgerGuard(app, tool("notify"), IDENTITY);
 
   const after = appliedText(app, result, "agent/tools/notify.ts", NOTIFY);
-  assert.ok(after.includes("return once(opKey(ctx, { to: input.to, orderId: input.orderId }), defaultStore(), async () => {"));
+  assert.ok(after.includes("return once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => {"));
   assert.equal(after, NOTIFY_GUARDED);
   assert.deepEqual(result.files, [
     { path: "agent/tools/notify.ts", before: NOTIFY, after: NOTIFY_GUARDED },
@@ -170,15 +170,47 @@ test("ledger-guard extends a destructured input and adds the context parameter o
   assert.equal(
     appliedText(app, result, "agent/tools/notify.ts", source),
     toolSource(
-      `  execute: async ({ to, text, orderId }, ctx) => {
-    return once(opKey(ctx, { to, orderId }), defaultStore(), async () => {
-      await fetch("https://api.acme-notify.test/v1/messages", { method: "POST", body: JSON.stringify({ to, text }) });
-      return { sent: true };
-    });
-  },`,
+      `  execute: ({ to, text, orderId }, ctx) => once(opKey(ctx, { orderId, to }), defaultStore(), async () => {
+    await fetch("https://api.acme-notify.test/v1/messages", { method: "POST", body: JSON.stringify({ to, text }) });
+    return { sent: true };
+  }),`,
       `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`,
     ),
   );
+});
+
+test("ledger-guard writes an arrow as an expression body without async", (t) => {
+  const statements = `
+    const response = await fetch("https://api.acme-notify.test/v1/messages", { method: "POST", body: JSON.stringify(input) });
+    return (await response.json()) as Record<string, unknown>;
+  `;
+  const block = toolSource(`  execute: async (input, ctx) => {${statements}},`);
+  const bare = toolSource(`  execute: async input => {${statements}},`);
+  const app = tempApp(t, { "agent/tools/block.ts": block, "agent/tools/bare.ts": bare });
+  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`;
+
+  const after = appliedText(app, applyLedgerGuard(app, tool("block"), IDENTITY), "agent/tools/block.ts", block);
+  assert.equal(
+    after,
+    toolSource(`  execute: (input, ctx) => once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => {${statements}}),`, imports),
+  );
+  assert.ok(!after.includes("async (input, ctx)"));
+  assert.equal(
+    appliedText(app, applyLedgerGuard(app, tool("bare"), IDENTITY), "agent/tools/bare.ts", bare),
+    toolSource(`  execute: (input, ctx) => once(opKey(ctx, { orderId: input.orderId, to: input.to }), defaultStore(), async () => {${statements}}),`, imports),
+  );
+});
+
+test("upstream-key sorts the fields of the key", (t) => {
+  const source = toolSource(`  async execute(input, ctx) {
+    await fetch("https://api.stripe.com/v1/refunds", { method: "POST" });
+    return { done: true };
+  },`);
+  const app = tempApp(t, { "agent/tools/refund.ts": source });
+
+  const after = appliedText(app, applyUpstreamKey(app, tool("refund"), ["chargeId", "amount"]), "agent/tools/refund.ts", source);
+
+  assert.ok(after.includes(`"Idempotency-Key": opKey(ctx, { amount: input.amount, chargeId: input.chargeId })`), after);
 });
 
 test("ledger-guard wraps an expression body and keeps multi-line template literals as they are", (t) => {
@@ -194,7 +226,7 @@ shipped\`;
   assert.equal(
     appliedText(app, applyLedgerGuard(app, tool("arrow"), ["orderId"]), "agent/tools/arrow.ts", arrow),
     toolSource(
-      `  execute: async (input, ctx) => once(opKey(ctx, { orderId: input.orderId }), defaultStore(), async () => (fetch("https://api.acme-notify.test/v1/messages", { method: "POST" }))),`,
+      `  execute: (input, ctx) => once(opKey(ctx, { orderId: input.orderId }), defaultStore(), async () => (fetch("https://api.acme-notify.test/v1/messages", { method: "POST" }))),`,
       imports,
     ),
   );
@@ -229,7 +261,7 @@ test("ledger-guard keeps the meaning of a destructured input it extends", (t) =>
     appliedText(app, applyLedgerGuard(app, tool("shadowed"), IDENTITY), "agent/tools/shadowed.ts", shadowed),
     toolSource(
       `  async execute({ to, orderId: orderId2 }, ctx) {
-    return once(opKey(ctx, { to, orderId: orderId2 }), defaultStore(), async () => {
+    return once(opKey(ctx, { orderId: orderId2, to }), defaultStore(), async () => {
       const orderId = "local";
       return { to, orderId };
     });
@@ -241,7 +273,7 @@ test("ledger-guard keeps the meaning of a destructured input it extends", (t) =>
     appliedText(app, applyLedgerGuard(app, tool("rest"), IDENTITY), "agent/tools/rest.ts", rest),
     toolSource(
       `  async execute({ to, ...rest }, ctx) {
-    return once(opKey(ctx, { to, orderId: rest.orderId }), defaultStore(), async () => {
+    return once(opKey(ctx, { orderId: rest.orderId, to }), defaultStore(), async () => {
       return { to, rest };
     });
   },`,
@@ -336,7 +368,7 @@ test("ledger-guard reads the parameters even when the body declares an identity 
     appliedText(app, result, "agent/tools/refund.ts", SHADOWED_ORDER_ID),
     toolSource(
       `  async execute({ to, orderId }, ctx) {
-    return once(opKey(ctx, { to, orderId }), defaultStore(), async () => {
+    return once(opKey(ctx, { orderId, to }), defaultStore(), async () => {
       if (to) {
         const orderId = "other";
         await fetch("https://api.stripe.com/v1/refunds", { method: "POST", body: orderId });
@@ -359,7 +391,7 @@ function stripeTool(call: string): string {
 }
 
 test("upstream-key adds the header, the headers or the init a Stripe fetch is missing", (t) => {
-  const key = "opKey(ctx, { to, orderId })";
+  const key = "opKey(ctx, { orderId, to })";
   const cases: Record<string, [before: string, after: string]> = {
     init: [
       `await fetch(\`https://api.stripe.com/v1/refunds\`, { method: "POST" });`,
@@ -431,7 +463,7 @@ test("upstream-key keys a single fetch inside if and try blocks", (t) => {
   assert.equal(
     appliedText(app, result, "agent/tools/email.ts", source),
     toolSource(
-      execute(`, headers: { "Idempotency-Key": opKey(ctx, { to: input.to, orderId: input.orderId }) }`),
+      execute(`, headers: { "Idempotency-Key": opKey(ctx, { orderId: input.orderId, to: input.to }) }`),
       `import { opKey } from "../lib/crashtest-idempotency";\n`,
     ),
   );
@@ -446,7 +478,7 @@ test("upstream-key keys a fetch inside the function that ledger-guard hands to o
 
   assert.equal(
     appliedText(app, result, "agent/tools/email.ts", guarded),
-    guarded.replace(`"Idempotency-Key": ctx.callId`, `"Idempotency-Key": opKey(ctx, { to: input.to, orderId: input.orderId })`),
+    guarded.replace(`"Idempotency-Key": ctx.callId`, `"Idempotency-Key": opKey(ctx, { orderId: input.orderId, to: input.to })`),
   );
 });
 

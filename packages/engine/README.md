@@ -179,6 +179,8 @@ its lane again, this time on a patched lab copy of the app. The app's files chan
      the header (Stripe and Resend in the fake provider's catalog). It applies only when `execute` makes exactly
      one such `fetch` call, outside any loop or callback.
    - `ledger-guard` wraps the body of `execute` in `once(opKey(ctx, { ... }), defaultStore(), async () => { ... })`.
+     A method keeps its body as `return once(...);`; an arrow function becomes `(input, ctx) => once(...)`, without
+     `async` of its own. The fields of the key are written in sorted order.
      A replay after the effect finished gets the stored result; a replay after a crash during the effect gets an
      `OUTCOME_UNKNOWN` error that tells the model to check before retrying, instead of a second effect. When the
      effect happened but its result cannot be stored, the call still returns the result and logs a warning, and a
