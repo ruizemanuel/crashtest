@@ -204,15 +204,18 @@ export async function stopLab(auditId: string): Promise<void> {
  * fixer chooses (those whose identity the repository's crashtest.config.json does not declare), and the fixer's
  * message about those.
  */
-export async function fixTargets(auditId: string, tools: string[]): Promise<{ ok: true; tools: string[]; fixerTools: string[]; message: string } | Failure> {
+/** The tools of a fix request; with none named, the report's tools below 4 stars (at most 3). */
+export async function fixTargets(auditId: string, requested: string[] | undefined): Promise<{ ok: true; tools: string[]; fixerTools: string[]; message: string } | Failure> {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
-  if (tools.length === 0 || tools.length > MAX_FIX_TOOLS) return { ok: false, error: "a fix request covers 1 to 3 tools" };
+  if (requested !== undefined && requested.length > MAX_FIX_TOOLS) return { ok: false, error: "a fix request covers 1 to 3 tools" };
   const json = await lab.box.readText(`${lab.spec.appDir}/.crashtest/report.json`);
   if (json === null) return { ok: false, error: `audit ${auditId} has no report yet: run aggregate_report first` };
   const report = JSON.parse(json) as { tools: { tool: string; stars: number | null; summary: string; recommendation: string; identity: string[]; identitySource?: string }[] };
-  const { fixerTools } = await import("./fix.ts");
+  const { defaultFixTools, fixerTools } = await import("./fix.ts");
+  const tools = requested === undefined || requested.length === 0 ? defaultFixTools(report) : requested;
+  if (tools.length === 0) return { ok: false, error: `the report of audit ${auditId} has no tool below 4 stars: there is nothing to fix` };
   const picked: string[] = [];
   const lines = new Map<string, string>();
   for (const tool of [...new Set(tools)]) {

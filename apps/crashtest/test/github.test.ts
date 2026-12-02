@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker } from "../agent/lib/github.ts";
+import {
+  answerMarker,
+  botBodies,
+  gateDecision,
+  hasMarker,
+  isReportOutput,
+  mentions,
+  questionMarker,
+  reportComment,
+  reportCoverage,
+  reportMarker,
+  threadAttributes,
+  threadState,
+} from "../agent/lib/github.ts";
 
 const START: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null } = { mentioned: true, senderType: "User", owner: "ruizemanuel", allowed: ["ruizemanuel"], permission: "write" };
 
@@ -85,4 +98,36 @@ test("a report that misses planned tools says so under its agent rating", () => 
     "no rating line: the coverage goes at the end",
   );
   assert.equal(reportComment("a0123456789ab", markdown, undefined), `${reportMarker("a0123456789ab")}\n${markdown}`);
+});
+
+const AUDIT_A = "a0000000000aa";
+const AUDIT_B = "a0000000000bb";
+
+test("the question and answer markers", () => {
+  assert.equal(questionMarker(AUDIT_B, "send_email"), "<!-- crashtest:question:a0000000000bb:send_email -->");
+  assert.equal(answerMarker(AUDIT_B, "send_email"), "<!-- crashtest:answer:a0000000000bb:send_email -->");
+});
+
+test("threadState reads the last audit and the open questions", () => {
+  const bodies = [
+    reportComment(AUDIT_A, "# Report A\n"),
+    reportComment(AUDIT_B, "# Report B\n"),
+    `${questionMarker(AUDIT_B, "x")}\nThe lane of x needs an answer.`,
+    `${questionMarker(AUDIT_B, "y")}\nThe lane of y needs an answer.`,
+    `${answerMarker(AUDIT_B, "x")}\nThanks.`,
+  ];
+  assert.deepEqual(threadState(bodies), { lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }] });
+  assert.deepEqual(threadState([]), { lastAuditId: null, pending: [] });
+  assert.deepEqual(threadState(["Started 2 lanes on the board."]), { lastAuditId: null, pending: [] });
+  // A body counts by its first line only: a marker further down, such as one quoted from target code, is ignored.
+  assert.deepEqual(threadState([`Agent rating: 1/5\n${reportMarker(AUDIT_A)}\n${questionMarker(AUDIT_A, "x")}`]), { lastAuditId: null, pending: [] });
+});
+
+test("threadAttributes flattens the state", () => {
+  assert.deepEqual(threadAttributes({ lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }] }), { crashtest_audit_id: AUDIT_B, crashtest_pending: "a0000000000bb:y" });
+  assert.equal(
+    threadAttributes({ lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }, { auditId: AUDIT_B, tool: "z" }] }).crashtest_pending,
+    "a0000000000bb:y,a0000000000bb:z",
+  );
+  assert.deepEqual(threadAttributes({ lastAuditId: null, pending: [] }), { crashtest_audit_id: "", crashtest_pending: "" });
 });

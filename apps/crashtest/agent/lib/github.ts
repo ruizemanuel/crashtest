@@ -28,6 +28,42 @@ export function reportMarker(auditId: string): string {
   return `<!-- crashtest:report:${auditId} -->`;
 }
 
+export function questionMarker(auditId: string, tool: string): string {
+  return `<!-- crashtest:question:${auditId}:${tool} -->`;
+}
+
+export function answerMarker(auditId: string, tool: string): string {
+  return `<!-- crashtest:answer:${auditId}:${tool} -->`;
+}
+
+export type ThreadState = { lastAuditId: string | null; pending: { auditId: string; tool: string }[] };
+
+const MARKER_LINE = /^<!-- crashtest:(report|question|answer):(a[0-9a-f]{12})(?::([A-Za-z0-9_-]{1,64}))? -->$/;
+
+/**
+ * What the bot's comments say about the thread: the audit of the last report, and the questions with no answer yet,
+ * in thread order. A comment counts by its first line only, where the bot puts its marker.
+ */
+export function threadState(bodies: string[]): ThreadState {
+  let lastAuditId: string | null = null;
+  const questions: { auditId: string; tool: string }[] = [];
+  const answered = new Set<string>();
+  for (const body of bodies) {
+    const match = MARKER_LINE.exec(body.split("\n", 1)[0]!.trim());
+    if (match === null) continue;
+    const [, kind, auditId, tool] = match as unknown as [string, string, string, string | undefined];
+    if (kind === "report" && tool === undefined) lastAuditId = auditId;
+    else if (kind === "question" && tool !== undefined) questions.push({ auditId, tool });
+    else if (kind === "answer" && tool !== undefined) answered.add(`${auditId}:${tool}`);
+  }
+  return { lastAuditId, pending: questions.filter((q) => !answered.has(`${q.auditId}:${q.tool}`)) };
+}
+
+/** The thread state as the auth attributes onComment adds to a turn (attributes are strings). */
+export function threadAttributes(state: ThreadState): { crashtest_audit_id: string; crashtest_pending: string } {
+  return { crashtest_audit_id: state.lastAuditId ?? "", crashtest_pending: state.pending.map((q) => `${q.auditId}:${q.tool}`).join(",") };
+}
+
 export type ReportCoverage = { planned: number; total: number; text: string };
 
 /**

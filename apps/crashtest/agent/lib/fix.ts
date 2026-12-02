@@ -61,6 +61,14 @@ export function fixerTools(report: { tools: { tool: string; identitySource?: str
   return tools.filter((tool) => report.tools.find((entry) => entry.tool === tool)?.identitySource !== "config");
 }
 
+/** A fix request names at most this many tools. */
+export const MAX_FIX_TOOLS = 3;
+
+/** The tools a fix covers when the request names none: the report's tools below 4 stars, in report order, at most 3. */
+export function defaultFixTools(report: { tools: { tool: string; stars: number | null }[] }): string[] {
+  return report.tools.filter((entry) => entry.stars !== null && entry.stars < 4).map((entry) => entry.tool).slice(0, MAX_FIX_TOOLS);
+}
+
 /** How bad a cell verdict is, as the engine orders them. */
 const SEVERITY: Record<string, number> = { clean: 0, "phantom-failure": 1, "lost-effect": 1, dup: 2, invalid: 3 };
 

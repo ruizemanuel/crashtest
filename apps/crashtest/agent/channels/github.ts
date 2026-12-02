@@ -3,10 +3,10 @@
 // steering it, so a long audit is not cut short. The report is posted as its own comment, once per audit; the markers
 // that say a write already happened are read from the bot's own comments only.
 import { connectGitHubCredentials } from "@vercel/connect/eve";
-import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubInboundContext } from "eve/channels/github";
+import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubHandle, type GitHubInboundContext } from "eve/channels/github";
 import { allowedOwners } from "../lib/config.ts";
 import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker } from "../lib/github.ts";
+import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker, threadAttributes, threadState } from "../lib/github.ts";
 
 const BOT_NAME = "eve-crashtest";
 /** The App's comments are written by this login. */
@@ -27,14 +27,13 @@ async function permissionOf(ctx: GitHubInboundContext, login: string): Promise<s
   }
 }
 
-/** The bodies of the bot's own timeline comments in the thread's issue or pull request (among the first 1,000). */
-async function threadBodies(channel: GitHubEventContext): Promise<string[]> {
-  const number = channel.conversation.issueNumber ?? channel.conversation.pullRequestNumber;
+/** The bodies of the bot's own timeline comments in an issue or pull request (among the first 1,000). */
+async function threadBodies(github: GitHubHandle, repository: { owner: string; name: string }, number: number | null): Promise<string[]> {
   if (number === null) return [];
-  const { owner, name } = channel.repository;
+  const { owner, name } = repository;
   const bodies: string[] = [];
   for (let page = 1; page <= 10; page += 1) {
-    const response = await channel.github.request<unknown[]>({
+    const response = await github.request<unknown[]>({
       method: "GET",
       path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues/${number}/comments?per_page=100&page=${page}`,
     });
@@ -42,6 +41,11 @@ async function threadBodies(channel: GitHubEventContext): Promise<string[]> {
     if (response.body.length < 100) break;
   }
   return bodies;
+}
+
+/** The thread's own bot comments, for a channel or inbound context. */
+function bodiesOf(ctx: { github: GitHubHandle; repository: { owner: string; name: string }; conversation: { issueNumber: number | null; pullRequestNumber: number | null } }): Promise<string[]> {
+  return threadBodies(ctx.github, ctx.repository, ctx.conversation.issueNumber ?? ctx.conversation.pullRequestNumber);
 }
 
 type FixPr = { auditId: string; repository: string; base: string; branch: string; title: string; body: string; files: { path: string; content: string }[] };
@@ -71,7 +75,7 @@ async function openFixPr(channel: GitHubEventContext, fix: FixPr): Promise<void>
   const ref = await getOrNull<unknown>(channel, `${repo}/git/ref/heads/${fix.branch}`);
   const pulls = await request<{ html_url: string }[]>("GET", `/pulls?head=${encodeURIComponent(`${owner}:${fix.branch}`)}&state=all`);
   const marker = `<!-- crashtest:pr:${fix.auditId} -->`;
-  const steps = prSteps({ ref: ref !== null, pr: pulls[0]?.html_url ?? null, commented: hasMarker(await threadBodies(channel), marker) });
+  const steps = prSteps({ ref: ref !== null, pr: pulls[0]?.html_url ?? null, commented: hasMarker(await bodiesOf(channel), marker) });
 
   // The PR targets the default branch, so its base must be on that branch: otherwise the new branch would carry
   // commits the default branch never had (another branch's, or a fork's).
@@ -111,7 +115,10 @@ export default githubChannel({
     // Ask GitHub for the permission only when every other rule passes.
     if (!gateDecision({ ...rules, permission: "write" }).start) return null;
     const decision = gateDecision({ ...rules, permission: await permissionOf(ctx, author.login) });
-    return decision.start ? { auth: defaultGitHubAuth(ctx) } : null;
+    if (!decision.start) return null;
+    // The thread's last audit and open questions, from the bot's own markers, reach the tools as auth attributes.
+    const auth = defaultGitHubAuth(ctx);
+    return { auth: { ...auth, attributes: { ...auth.attributes, ...threadAttributes(threadState(await bodiesOf(ctx))) } } };
   },
   events: {
     // eve has no built-in handler for call.settled, so this replaces nothing. The event carries no tool name:
@@ -125,7 +132,7 @@ export default githubChannel({
       }
       if (!isReportOutput(output)) return;
       const marker = reportMarker(output.auditId);
-      if (hasMarker(await threadBodies(ctx.channel), marker)) return;
+      if (hasMarker(await bodiesOf(ctx.channel), marker)) return;
       await ctx.channel.thread.post(reportComment(output.auditId, output.markdown, reportCoverage(output)));
     },
   },

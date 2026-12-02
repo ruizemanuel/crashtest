@@ -63,7 +63,10 @@ A later message such as `fix` (or `fix <tool>…`) in the same thread asks for a
 
 1. Take the `auditId` and `belowFour` of the last `aggregate_report` in this conversation. The tools are the ones the
    person named, else `belowFour`; at most 3. If `belowFour` is empty, say there is nothing to fix and stop.
-2. Call `prepare_fix` once with the `auditId` and those tools. It takes several minutes. A tool whose identity
+   When this conversation has no `aggregate_report` result (the report may have come from an earlier session of the
+   thread), leave `auditId` out, and `tools` too unless the person named them: `prepare_fix` takes the thread's last
+   audit and its tools below 4 stars.
+2. Call `prepare_fix` once with the `auditId` and those tools, or without them as step 1 says. It takes several minutes. A tool whose identity
    fields the repository's `crashtest.config.json` declares is fixed with those fields, and the `fixer` is not asked
    about it; each result's `identitySource` says where its fields came from (`config`, `fixer` or `default`).
 3. On `error`, reply with it in one or two sentences and stop.

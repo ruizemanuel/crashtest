@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvalText, approverOf, baseIsOnDefault, fixerTools, fixMatches, fixNotes, fixPatchOf, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, toolDiffOf, type FixPatch, type FixResult } from "../agent/lib/fix.ts";
+import { approvalText, approverOf, baseIsOnDefault, defaultFixTools, fixerTools, fixMatches, fixNotes, fixPatchOf, fixResultOf, fixResultSchema, identityFields, isFixPrOutput, openFixGuard, patchFilesOf, prBody, prBranch, prComment, prSteps, prTitle, sourcePathOf, toolDiffOf, type FixPatch, type FixResult } from "../agent/lib/fix.ts";
 import { LabInputError } from "../agent/lib/lab.ts";
 
 /** The shape of `.crashtest/fix/<tool>.json`, trimmed from the acme e2e output (refund_payment, upstream-key chosen). */
@@ -384,4 +384,10 @@ test("fixNotes takes the @ out of the engine's notes, so formatter output mentio
   // A formatter's first stderr line often names a scoped package; in the thread and the PR body it would be a mention.
   const stdout = "Format: biome failed: Cannot find module '@biomejs/cli-linux-x64'\nStore: the lab used the file store.";
   assert.deepEqual(fixNotes(stdout), ["Format: biome failed: Cannot find module 'biomejs/cli-linux-x64'", "Store: the lab used the file store."]);
+});
+
+test("fixTargets with no tools takes the report's tools below 4 stars, at most 3", () => {
+  const report = { tools: [1, 5, 2, 3, null, 1].map((stars, i) => ({ tool: `t${i}`, stars })) };
+  assert.deepEqual(defaultFixTools(report), ["t0", "t2", "t3"]);
+  assert.deepEqual(defaultFixTools({ tools: [{ tool: "a", stars: 5 }, { tool: "b", stars: null }] }), []);
 });
