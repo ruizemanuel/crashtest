@@ -220,6 +220,16 @@ export function laneContextOf(
   return { source: cutText(files.source), baselineError: lane.na.detail, config: cutText(files.config ?? "{}") };
 }
 
+/**
+ * The person's answer to a lane's question, from the lane task's replies: answer_lane writes `ANSWER: <text>` or
+ * `SKIP` there, as Crashtest, before it unblocks the task. Replies by anyone else never count.
+ */
+export function personAnswerOf(replies: { text: string; mine: boolean }[]): { answer: string } | { skip: true } | null {
+  const last = replies.findLast((reply) => reply.mine && (reply.text.startsWith("ANSWER: ") || reply.text === "SKIP"));
+  if (last === undefined) return null;
+  return last.text === "SKIP" ? { skip: true } : { answer: last.text.slice("ANSWER: ".length) };
+}
+
 /** The config keys that change a rating rather than whether the baseline runs. */
 const RATING_KEYS = ["identity", "effects", "waivers", "tools"] as const;
 

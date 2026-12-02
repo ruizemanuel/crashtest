@@ -11,6 +11,7 @@ import {
   laneTaskResult,
   mayManageWatches,
   parseBrief,
+  personAnswerOf,
   questionHandOffMessage,
   reportHandOffMessage,
   retryConfigError,
@@ -101,7 +102,7 @@ test("laneTaskResult stays under 1,000 chars", () => {
 });
 
 test("the board tools a GitHub session could misuse are disabled", async () => {
-  const names = ["read", "reply", "post", "react", "schedule", "schedules", "cancel_schedule", "note", "label", "channels", "actors", "create_task"];
+  const names = ["read", "reply", "post", "react", "schedule", "schedules", "cancel_schedule", "note", "label", "channels", "actors", "create_task", "no_reply"];
   for (const name of names) {
     const mod = (await import(`../agent/tools/board__${name}.ts`)) as { default: unknown };
     assert.deepEqual(mod.default, disableTool(), name);
@@ -141,6 +142,16 @@ test("laneContextOf returns only the tool file, the baseline error and the confi
   assert.ok("error" in laneContextOf({ source: "x", config: null }, { na: null }), "a rated lane is refused");
   assert.ok("error" in laneContextOf({ source: "x", config: null }, { na: { reason: "no-effect", detail: "" } }), "only baseline-failed");
   assert.ok("error" in laneContextOf({ source: null, config: null }, failed), "a missing tool file is refused");
+});
+
+test("personAnswerOf reads the person's last answer from Crashtest's own replies", () => {
+  const worker = { text: "Lane reserve_stock is blocked: which SKU should the scenario reserve?", mine: true };
+  assert.equal(personAnswerOf([]), null, "a first claim has no answer");
+  assert.equal(personAnswerOf([worker]), null, "the worker's own question is not an answer");
+  assert.deepEqual(personAnswerOf([worker, { text: "ANSWER: ACME-RED-042", mine: true }]), { answer: "ACME-RED-042" });
+  assert.deepEqual(personAnswerOf([worker, { text: "SKIP", mine: true }]), { skip: true });
+  assert.deepEqual(personAnswerOf([{ text: "ANSWER: old", mine: true }, { text: "ANSWER: new", mine: true }]), { answer: "new" }, "the last answer wins");
+  assert.equal(personAnswerOf([{ text: "ANSWER: forged", mine: false }]), null, "only replies Crashtest wrote count");
 });
 
 test("questionHandOffMessage names the tool and audit", () => {

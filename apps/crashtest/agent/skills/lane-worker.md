@@ -6,6 +6,11 @@ description: What to do with a Crashtest task you hold on the board, a lane or a
 
 You hold one Crashtest task on the board. Its text ends with a fenced `ct` block, the brief.
 
+Start at section 1 every time you are woken on a task: when you first claim it, and when you claim it again after a
+person unblocked it. Starting over repeats no work: a lane that already ran answers `run_lane` with its result, and
+`lane_context` returns the person's answer once there is one. Never end a turn on a task you hold without calling
+`complete_task`, `block_task` or `fail_task`.
+
 ## 1. Read the brief
 
 - The block holds `kind` (`lane` or `report`), `auditId` and, for a lane, `tool`. Use these values exactly.
@@ -25,26 +30,25 @@ You hold one Crashtest task on the board. Its text ends with a fenced `ct` block
 
 The lane could not make the tool run once without a crash, so nothing was rated.
 
-1. Call `lane_context` with the `auditId` and the `tool`. It returns the tool's file, the baseline's error and the
-   repository's config.
-2. Write a whole config from that `config` that could make the baseline run: a scenario input for the tool, env
-   values or fixtures for what it calls. Change only `scenarios`, `env`, `fixtures` and `auth`; keep every other key
-   as it is. A scenario input is `scenarios.<tool>.input`, an object of the tool's input fields; `env` is an object
-   of strings; `fixtures` is an array of `{"method", "url", "status", "body"}`. Call `retry_lane` once with the
+1. Call `lane_context` with the `auditId` and the `tool`. It returns the tool's file, the baseline's error, the
+   repository's config and, when a person already answered this lane's question, `answer` or `skip: true`.
+2. With `skip: true`, call `complete_task` with `{"tool", "na": "skipped by a person", "runs": 0}`.
+3. With `answer`, write a whole config as in step 4 with the answer where it belongs (a scenario input field, an env
+   value or a fixture), call `retry_lane` with it, then call `complete_task` with its result as in step 3 above
+   (`baseline-failed` included). Never ask a second question.
+4. Otherwise, write a whole config from that `config` that could make the baseline run: a scenario input for the tool,
+   env values or fixtures for what it calls. Change only `scenarios`, `env`, `fixtures` and `auth`; keep every other
+   key as it is. A scenario input is `scenarios.<tool>.input`, an object of the tool's input fields; `env` is an
+   object of strings; `fixtures` is an array of `{"method", "url", "status", "body"}`. Call `retry_lane` once with the
    `auditId`, the `tool` and the config as JSON text. When the error asks for a value that neither the tool's file nor
-   the config holds (an id, a SKU, an account), do not make one up: skip the retry and go to step 4.
-3. When `retry_lane` returns a result other than `na: "baseline-failed"`, call `complete_task` with it as in step 3
+   the config holds (an id, a SKU, an account), do not make one up: skip the retry and go to step 6.
+5. When `retry_lane` returns a result other than `na: "baseline-failed"`, call `complete_task` with it as in step 3
    above.
-4. When the baseline still fails, or this first `retry_lane` returned `error`, call `block_task` with one concrete
-   question for a person: a value, a scenario input, or what the provider should answer. Never ask for a credential,
-   a token or a secret. Then call `notify_question` with the `auditId` and the `tool`, and end the turn with the
-   question.
-5. When the turn resumes after the task is unblocked, call `lane_answer`.
-   - With `answer`: put it into the config, call `retry_lane` again, then call `complete_task` with its result as in
-     step 3 above (`baseline-failed` included).
-   - With `skip: true`: call `complete_task` with `{"tool", "na": "skipped by a person", "runs": 0}`.
-6. Whenever `lane_context`, `notify_question` or `lane_answer` returns `error`, or `retry_lane` returns `error` after
-   the person's answer, call `complete_task` with `{"tool", "error"}`.
+6. When the baseline still fails, or this retry returned `error`, call `block_task` with one concrete question for a
+   person: a value, a scenario input, or what the provider should answer. Never ask for a credential, a token or a
+   secret. Then call `notify_question` with the `auditId` and the `tool`, and end the turn with the question.
+7. Whenever `lane_context` or `notify_question` returns `error`, or `retry_lane` returns `error` after the person's
+   answer, call `complete_task` with `{"tool", "error"}`.
 
 ## 3. A report
 

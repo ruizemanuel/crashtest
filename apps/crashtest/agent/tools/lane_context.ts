@@ -4,7 +4,9 @@ import { z } from "zod";
 export default defineTool({
   description:
     "For a lane rated not evaluated because its baseline failed: returns the tool's own file, the baseline's error and " +
-    "the repository's crashtest.config.json (\"{}\" when it has none), to write a config that makes the baseline run.",
+    "the repository's crashtest.config.json (\"{}\" when it has none), to write a config that makes the baseline run. " +
+    "When a person already answered this lane's question, it also returns `answer`, or `skip: true` when the person " +
+    "chose to leave the lane not evaluated.",
   inputSchema: z.object({
     auditId: z.string().describe("The auditId in the lane task's brief."),
     tool: z.string().describe("The tool in the lane task's brief."),
@@ -38,6 +40,12 @@ export default defineTool({
       { source: await lab.box.readText(`${dir}/agent/tools/${tool}.ts`), config: await lab.box.readText(`${dir}/crashtest.config.json`) },
       { na },
     );
-    return "error" in context ? context : { tool, ...context };
+    if ("error" in context) return context;
+    // The person's answer rides along, so a worker that starts over after an unblock still finds it.
+    const { findTask, taskReplies } = await import("../lib/board-client.ts");
+    const { personAnswerOf } = await import("../lib/board.ts");
+    const task = await findTask(auditId, "lane", tool);
+    const answer = task === null ? null : personAnswerOf(await taskReplies(task.id));
+    return { tool, ...context, ...answer };
   },
 });
