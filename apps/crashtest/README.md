@@ -66,12 +66,15 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
 The fix's identity fields (the input fields that identify one business operation) come from the repository's
 `crashtest.config.json` when it declares them for the tool; the agent then does not ask the `fixer`. For the other
 tools they are chosen by the `fixer` subagent, which reads the tool sources from the lab through a read-only tool and
-has no shell. The pull request
-commits only the files the engine's patches wrote. The approval request lists them and shows, for each tool, its
-diff (up to 80 lines), its identity fields and where they came from, and then the engine's notes; the agent checks
-that all of it is the lab's own before it opens anything. It is created by the GitHub
-channel through the REST API, with the App's installation token, only when the audited commit is on the default
-branch, and once per audit: the branch is
+has no shell.
+
+The pull request commits only the files the engine's patches for the requested tools wrote, and the helper they
+import; a tool file that an earlier fix request patched stays out. The edited tool file is formatted with the
+repository's own formatter when the original already is, so the pull request carries no formatting of code the fix did
+not touch. The approval request lists the files and shows, for each tool, the first 80 lines of its diff, its
+identity fields and where they came from, and then the engine's notes; the agent checks that all of it is the lab's
+own before it opens anything. The pull request is created by the GitHub channel through the REST API, with the App's
+installation token, only when the audited commit is on the default branch, and once per audit: the branch is
 `crashtest/fix-<auditId>`, and the report comment, the pull request and its link comment carry markers that are
 looked for, in the bot's own comments only, before anything is written again.
 

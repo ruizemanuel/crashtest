@@ -254,8 +254,9 @@ export async function collectFix(
   }
   // Every tool's fix prints the same store and production lines; the approval lists each note once.
   const notes = [...new Set(allNotes)];
-  // The PR commits only what the engine's applied patches wrote (every fix of this audit so far, since an earlier
-  // fix's helper file may be what a later patch imports), and only where git sees a change.
+  // The PR commits only what the engine's patches for these tools wrote, plus any file a fix of this audit created
+  // (an earlier fix's helper may be what these patches import), and only where git sees a change. A tool file an
+  // earlier request patched stays out: the approval shows only these tools' diffs.
   const outcomes: unknown[] = [];
   const names = await lab.box.run(`ls -1 ${shellQuote(fixDir)}`);
   for (const name of names.stdout.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(".json"))) {
@@ -265,7 +266,7 @@ export async function collectFix(
   const dir = shellQuote(lab.spec.appDir);
   const listed = await lab.box.run(`git diff --name-only -- ${dir} && git ls-files --others --exclude-standard -- ${dir}`);
   if (listed.exitCode !== 0) return { ok: false, error: `could not list the changed files: ${listed.stderr.trim().slice(0, 300)}` };
-  const files = patchFilesOf(lab.spec.appDir, outcomes, listed.stdout.split("\n").map((line) => line.trim()));
+  const files = patchFilesOf(lab.spec.appDir, outcomes, listed.stdout.split("\n").map((line) => line.trim()), tools);
   await lab.box.writeText(".ct/fix.json", `${JSON.stringify({ results, files, notes, patches }, null, 2)}\n`);
   return { ok: true, auditId, results, files, patches, notes };
 }

@@ -106,12 +106,16 @@ export function fixMatches(claimed: FixSummary[], lab: FixSummary[]): boolean {
   );
 }
 
-/** One tool's patch as the approval shows it: its identity fields, where they came from, and the tool file's diff. */
+/**
+ * One tool's patch as the approval shows it: its identity fields, where they came from, the first lines of the tool
+ * file's diff (what the approval shows, and what the model copies), and how many lines it leaves out.
+ */
 export interface FixPatch {
   tool: string;
   identity: string[];
   identitySource: IdentitySource;
   diff: string;
+  moreLines: number;
 }
 
 export const fixPatchSchema = z.object({
@@ -119,6 +123,7 @@ export const fixPatchSchema = z.object({
   identity: z.array(z.string()).max(20),
   identitySource: z.enum(["config", "fixer", "default"]),
   diff: z.string(),
+  moreLines: z.number().int().min(0),
 });
 
 /** What open_fix_pr is given (copied by the model from prepare_fix) and what the lab saved for it. */
@@ -134,7 +139,7 @@ function samePatches(claimed: FixPatch[], lab: FixPatch[]): boolean {
     claimed.length === lab.length &&
     claimed.every((c, i) => {
       const l = lab[i]!;
-      return c.tool === l.tool && c.identitySource === l.identitySource && c.diff === l.diff && c.identity.length === l.identity.length && c.identity.every((field, j) => field === l.identity[j]);
+      return c.tool === l.tool && c.identitySource === l.identitySource && c.diff === l.diff && c.moreLines === l.moreLines && c.identity.length === l.identity.length && c.identity.every((field, j) => field === l.identity[j]);
     })
   );
 }
@@ -161,17 +166,22 @@ export function openFixGuard(claimed: FixClaim, lab: FixClaim): { ok: true } | {
 }
 
 /**
- * The repo-relative files a fix PR commits: those the engine's chosen candidates wrote (`chosen.files`, relative to
- * the app dir), kept only when git sees them changed. Anything else that changed in the clone is left out.
+ * The repo-relative files a fix PR commits: those the engine's chosen candidates for the requested `tools` wrote
+ * (`chosen.files`, relative to the app dir), and the files any fix of the audit created (the helper a later patch
+ * reuses), kept only when git sees them changed. A tool file an earlier request patched, and anything else that
+ * changed in the clone, is left out: the approval shows only the requested tools' diffs.
  */
-export function patchFilesOf(appDir: string, outcomes: unknown[], changed: string[]): string[] {
+export function patchFilesOf(appDir: string, outcomes: unknown[], changed: string[], tools: string[]): string[] {
   const written = new Set<string>();
   for (const outcome of outcomes) {
-    const files = (outcome as { chosen?: { files?: unknown } } | null)?.chosen?.files;
+    const o = outcome as { tool?: unknown; chosen?: { files?: unknown } } | null;
+    const files = o?.chosen?.files;
     if (!Array.isArray(files)) continue;
+    const requested = typeof o?.tool === "string" && tools.includes(o.tool);
     for (const file of files) {
-      const path = (file as { path?: unknown } | null)?.path;
-      if (typeof path === "string" && path !== "") written.add(appDir === "." ? path : `${appDir}/${path}`);
+      const f = file as { path?: unknown; before?: unknown } | null;
+      const created = f?.before === null;
+      if (typeof f?.path === "string" && f.path !== "" && (requested || created)) written.add(appDir === "." ? f.path : `${appDir}/${f.path}`);
     }
   }
   return [...new Set(changed)].filter((path) => written.has(path)).sort();
@@ -182,12 +192,17 @@ export function baseIsOnDefault(status: string | undefined): boolean {
   return status === "identical" || status === "behind";
 }
 
-/** The engine's notes for a patch: the trade-off, the store and what production requires. */
+/**
+ * The engine's notes for a patch: the trade-off, the store, what production requires and why the formatter did not
+ * run. A note can carry the target repo's text (a formatter's stderr), and it is posted in the thread and the PR, so
+ * it never carries an @.
+ */
 export function fixNotes(stdout: string): string[] {
   return stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => /^(Trade-off:|Store:|Production requires|Format:)/.test(line));
+    .filter((line) => /^(Trade-off:|Store:|Production requires|Format:)/.test(line))
+    .map((line) => line.replaceAll("@", ""));
 }
 
 const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
@@ -225,8 +240,9 @@ export function toolDiffOf(patch: string, path: string): string | null {
 }
 
 /**
- * The patch the approval shows for a fixed tool: the section of `<tool>.patch` for its tool file, the chosen
- * candidate's file that existed before the fix (the helper it creates did not). Null when there is none.
+ * The patch the approval shows for a fixed tool: the first lines of the section of `<tool>.patch` for its tool file,
+ * the chosen candidate's file that existed before the fix (the helper it creates did not). Null when there is none.
+ * The rest of the diff is in the pull request; the model only has to copy what the person sees.
  */
 export function fixPatchOf(outcome: unknown, result: FixResult, patch: string | null): FixPatch | null {
   const files = (outcome as { chosen?: { files?: unknown } } | null)?.chosen?.files;
@@ -236,7 +252,10 @@ export function fixPatchOf(outcome: unknown, result: FixResult, patch: string | 
     return typeof f?.path === "string" && typeof f.before === "string";
   }) as { path: string } | undefined;
   const diff = toolFile === undefined ? null : toolDiffOf(patch, toolFile.path);
-  return diff === null ? null : { tool: result.tool, identity: result.identity, identitySource: result.identitySource, diff };
+  if (diff === null) return null;
+  const lines = diff.split("\n");
+  const shown = lines.slice(0, APPROVAL_DIFF_LINES);
+  return { tool: result.tool, identity: result.identity, identitySource: result.identitySource, diff: shown.join("\n"), moreLines: lines.length - shown.length };
 }
 
 /** How the approval and the PR name where a tool's identity fields came from. */
@@ -254,14 +273,15 @@ function fieldList(fields: string[]): string {
 /** At most this many diff lines per tool in the approval request. */
 const APPROVAL_DIFF_LINES = 80;
 
-/** A fenced diff block whose fence is longer than any run of backticks in the diff. */
-function diffBlock(diff: string): string[] {
+/** A fenced diff block whose fence is longer than any run of backticks in the diff, and the count of lines left out. */
+function diffBlock(diff: string, moreLines: number): string[] {
   const lines = diff.split("\n");
   const shown = lines.slice(0, APPROVAL_DIFF_LINES);
   const longest = Math.max(0, ...[...shown.join("\n").matchAll(/`+/g)].map((run) => run[0].length));
   const fence = "`".repeat(Math.max(3, longest + 1));
   const block = [`${fence}diff`, ...shown, fence];
-  if (lines.length > shown.length) block.push(`… ${lines.length - shown.length} more lines in the pull request`);
+  const hidden = lines.length - shown.length + moreLines;
+  if (hidden > 0) block.push(`… ${hidden} more lines in the pull request`);
   return block;
 }
 
@@ -275,7 +295,7 @@ export function approvalText(input: FixClaim): string {
     lines.push("", `\`${result.tool}\`: ${stars(result.before)} → ${stars(result.after)} with ${result.strategy ?? "no patch"}`);
     const patch = input.patches.find((entry) => entry.tool === result.tool);
     if (patch === undefined) continue;
-    lines.push(`Identity (${SOURCE_LABEL[patch.identitySource]}): ${fieldList(patch.identity)}`, "", ...diffBlock(patch.diff));
+    lines.push(`Identity (${SOURCE_LABEL[patch.identitySource]}): ${fieldList(patch.identity)}`, "", ...diffBlock(patch.diff, patch.moreLines));
   }
   lines.push("", "Files:", ...input.files.map((file) => `- \`${file}\``));
   if (input.notes.length > 0) lines.push("", "Notes:", ...input.notes.map((note) => `- ${note}`));

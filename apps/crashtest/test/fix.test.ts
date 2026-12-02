@@ -130,8 +130,8 @@ test("the fix PR holds only the engine's patch files, and the approval must name
     "examples/acme-support/install-artifact.txt",
     "examples/acme-support/agent/tools/other.ts",
   ];
-  assert.deepEqual(patchFilesOf("examples/acme-support", outcomes, changed), FILES);
-  assert.deepEqual(patchFilesOf(".", [{ tool: "t", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/t.ts" }] } }], ["agent/tools/t.ts", "x.ts"]), ["agent/tools/t.ts"]);
+  assert.deepEqual(patchFilesOf("examples/acme-support", outcomes, changed, ["refund_payment", "send_email"]), FILES);
+  assert.deepEqual(patchFilesOf(".", [{ tool: "t", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/t.ts" }] } }], ["agent/tools/t.ts", "x.ts"], ["t"]), ["agent/tools/t.ts"]);
 
   assert.deepEqual(openFixGuard({ results: [IMPROVED], files: [...FILES].reverse(), ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH }), { ok: true }, "order does not matter");
   assert.equal(openFixGuard({ results: [IMPROVED], files: FILES.slice(1), ...NO_PATCH }, { results: [IMPROVED], files: FILES, ...NO_PATCH }).ok, false, "a missing file");
@@ -248,8 +248,8 @@ test("toolDiffOf returns the tool file's section and leaves out the helper", () 
 test("approvalText shows the identity source, the diff and the notes", () => {
   const send: FixResult = { tool: "send_email", before: 3, after: 5, strategy: "ledger-guard", improved: true, worse: false, runs: 9, eve: "1.5.0", identity: ["orderId", "to"], identitySource: "config" };
   const patches: FixPatch[] = [
-    { tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: "--- a/agent/tools/refund_payment.ts\n+++ b/agent/tools/refund_payment.ts" },
-    { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF },
+    { tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: "--- a/agent/tools/refund_payment.ts\n+++ b/agent/tools/refund_payment.ts", moreLines: 0 },
+    { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF, moreLines: 0 },
   ];
   const notes = ["Trade-off: a second legitimate call with the same identity (orderId, to) in the same turn is blocked.", "Format: oxfmt failed: exit code 2"];
   const text = approvalText({ results: [IMPROVED, send], files: FILES, patches, notes });
@@ -283,16 +283,28 @@ test("approvalText shows the identity source, the diff and the notes", () => {
 
 test("approvalText cuts a long diff at 80 lines", () => {
   const diff = Array.from({ length: 100 }, (_, i) => `+line ${i + 1}`).join("\n");
-  const text = approvalText({ results: [IMPROVED], files: FILES, patches: [{ tool: "refund_payment", identity: ["chargeId"], identitySource: "fixer", diff }], notes: [] });
+  const patch: FixPatch = { tool: "refund_payment", identity: ["chargeId"], identitySource: "fixer", diff, moreLines: 0 };
+  const text = approvalText({ results: [IMPROVED], files: FILES, patches: [patch], notes: [] });
   assert.match(text, /^\+line 80$/m);
   assert.doesNotMatch(text, /^\+line 81$/m);
   assert.match(text, /^… 20 more lines in the pull request$/m);
-  const short = approvalText({ results: [IMPROVED], files: FILES, patches: [{ tool: "refund_payment", identity: ["chargeId"], identitySource: "fixer", diff: diff.split("\n").slice(0, 80).join("\n") }], notes: [] });
-  assert.doesNotMatch(short, /more lines in the pull request/);
+  const excerpt = diff.split("\n").slice(0, 80).join("\n");
+  assert.doesNotMatch(approvalText({ results: [IMPROVED], files: FILES, patches: [{ ...patch, diff: excerpt }], notes: [] }), /more lines in the pull request/);
+  // An excerpt from fixPatchOf says how many lines it left out.
+  assert.match(approvalText({ results: [IMPROVED], files: FILES, patches: [{ ...patch, diff: excerpt, moreLines: 20 }], notes: [] }), /^… 20 more lines in the pull request$/m);
+});
+
+test("fixPatchOf keeps the first 80 lines of a long diff and counts the rest", () => {
+  const result: FixResult = { ...IMPROVED, tool: "send_email", identity: ["orderId", "to"], identitySource: "config" };
+  const json = { tool: "send_email", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/send_email.ts", before: "a", after: "b" }] } };
+  const added = Array.from({ length: 100 }, (_, i) => `+line ${i + 1}`);
+  const long = ["--- a/agent/tools/send_email.ts", "+++ b/agent/tools/send_email.ts", "@@ -1,0 +1,100 @@", ...added];
+  const patch = fixPatchOf(json, result, `${long.join("\n")}\n${HELPER_DIFF}\n`);
+  assert.deepEqual(patch, { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: long.slice(0, 80).join("\n"), moreLines: 23 });
 });
 
 test("openFixGuard refuses patches or notes that differ from the lab", () => {
-  const patches: FixPatch[] = [{ tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: TOOL_DIFF }];
+  const patches: FixPatch[] = [{ tool: "refund_payment", identity: ["chargeId", "amount", "reason"], identitySource: "fixer", diff: TOOL_DIFF, moreLines: 0 }];
   const notes = ["Store: the lab used the file store."];
   const lab = { results: [IMPROVED], files: FILES, patches, notes };
   assert.deepEqual(openFixGuard({ ...lab }, lab), { ok: true });
@@ -300,6 +312,7 @@ test("openFixGuard refuses patches or notes that differ from the lab", () => {
     { ...lab, patches: [{ ...patches[0]!, diff: TOOL_DIFF.replace("orderId", "orderID") }] },
     { ...lab, patches: [{ ...patches[0]!, identity: ["chargeId", "amount"] }] },
     { ...lab, patches: [{ ...patches[0]!, identitySource: "config" as const }] },
+    { ...lab, patches: [{ ...patches[0]!, moreLines: 1 }] },
     { ...lab, patches: [] },
     { ...lab, notes: ["Store: the lab used the file store!"] },
     { ...lab, notes: [] },
@@ -349,8 +362,26 @@ test("fixPatchOf takes the chosen candidate's tool file, not the helper it creat
     },
   };
   const patch = `${TOOL_DIFF}\n${HELPER_DIFF}\n`;
-  assert.deepEqual(fixPatchOf(json, result, patch), { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF });
+  assert.deepEqual(fixPatchOf(json, result, patch), { tool: "send_email", identity: ["orderId", "to"], identitySource: "config", diff: TOOL_DIFF, moreLines: 0 });
   assert.equal(fixPatchOf(json, result, null), null, "no patch file");
   assert.equal(fixPatchOf({ ...json, chosen: { ...json.chosen, files: json.chosen.files.slice(0, 1) } }, result, patch), null, "no tool file");
   assert.equal(fixPatchOf({ tool: "send_email", chosen: null }, result, patch), null);
+});
+
+test("a fix PR leaves out a tool file that an earlier request patched, and keeps the helper that request created", () => {
+  // `fix a`, denied, then `fix b` in the same lab: a's patch is still applied, and b's patch reuses a's helper.
+  const helper = { path: "agent/lib/crashtest-idempotency.generated.ts", before: null, after: "x" };
+  const outcomes = [
+    { tool: "a", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/a.ts", before: "a0", after: "a1" }, helper] } },
+    { tool: "b", chosen: { strategy: "ledger-guard", files: [{ path: "agent/tools/b.ts", before: "b0", after: "b1" }] } },
+  ];
+  const changed = ["agent/tools/a.ts", "agent/tools/b.ts", "agent/lib/crashtest-idempotency.generated.ts"];
+  assert.deepEqual(patchFilesOf(".", outcomes, changed, ["b"]), ["agent/lib/crashtest-idempotency.generated.ts", "agent/tools/b.ts"]);
+  assert.deepEqual(patchFilesOf(".", outcomes, changed, ["a", "b"]), ["agent/lib/crashtest-idempotency.generated.ts", "agent/tools/a.ts", "agent/tools/b.ts"]);
+});
+
+test("fixNotes takes the @ out of the engine's notes, so formatter output mentions no one", () => {
+  // A formatter's first stderr line often names a scoped package; in the thread and the PR body it would be a mention.
+  const stdout = "Format: biome failed: Cannot find module '@biomejs/cli-linux-x64'\nStore: the lab used the file store.";
+  assert.deepEqual(fixNotes(stdout), ["Format: biome failed: Cannot find module 'biomejs/cli-linux-x64'", "Store: the lab used the file store."]);
 });
