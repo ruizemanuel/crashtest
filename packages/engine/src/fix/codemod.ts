@@ -1,5 +1,5 @@
 // Fix codemods. Each rewrites the `execute` of one tool file so that a replay after a crash does not repeat its
-// side effect, with the idempotency helper it copies into the app as agent/lib/crashtest-idempotency.ts:
+// side effect, with the idempotency helper it copies into the app as agent/lib/crashtest-idempotency.generated.ts:
 //
 //   ledger-guard   return once(opKey(ctx, { <identity> }), defaultStore(), async () => { <original body> });
 //   upstream-key   "Idempotency-Key": opKey(ctx, { <identity> }) on each fetch to a host that honors the header
@@ -43,9 +43,14 @@ export interface CodemodResult {
   files: CodemodFile[];
 }
 
-/** Where the helper goes. One that is already there is never overwritten: the user's edits win. */
-const HELPER_FILE = "agent/lib/crashtest-idempotency.ts";
-const HELPER_MODULE = HELPER_FILE.replace(/\.ts$/, "");
+/**
+ * Where the helper goes. One that is already there is never overwritten: the user's edits win. Its name marks it as
+ * generated, so linters and formatters that skip `*.generated.*` leave it alone.
+ */
+const HELPER_FILE = "agent/lib/crashtest-idempotency.generated.ts";
+/** Where an earlier version put the helper: an app that has it there keeps importing it from there. */
+const LEGACY_HELPER_FILE = "agent/lib/crashtest-idempotency.ts";
+const HELPER_MODULES = [HELPER_FILE, LEGACY_HELPER_FILE].map((file) => file.replace(/\.ts$/, ""));
 const LEDGER_GUARD_NAMES = ["defaultStore", "once", "opKey"];
 const UPSTREAM_KEY_NAMES = ["opKey"];
 
@@ -105,6 +110,8 @@ interface Source {
   quote: string;
   /** Exported name → local name of each value imported from the helper. */
   helperImports: Map<string, string>;
+  /** The app-relative path of the helper the tool imports: the one the app has, else the one the codemod creates. */
+  helperFile: string;
 }
 
 class NotApplied extends Error {}
@@ -145,19 +152,21 @@ function applyCodemod(root: string, tool: ToolInfo, edit: (source: Source) => (E
   const sf = project.createSourceFile(name, text);
   if (!parses(project, sf)) notApplied(`tool file ${path} does not parse`);
 
-  const edited = splice(text, edit(readSource(root, path, text, sf)).filter((e) => e !== null));
+  const source = readSource(root, path, text, sf);
+  const edited = splice(text, edit(source).filter((e) => e !== null));
   if (edited === text) notApplied("already guarded");
   if (!parses(project, project.createSourceFile(name, edited, { overwrite: true }))) {
     notApplied(`the edited ${path} would not parse, so it was left as it is`);
   }
 
-  const helper = resolve(root, HELPER_FILE);
+  const { helperFile } = source;
+  const helper = resolve(root, helperFile);
   const createHelper = !existsSync(helper);
-  if (createHelper && !insideApp(root, helper)) notApplied(`${HELPER_FILE} would be written outside the app`);
+  if (createHelper && !insideApp(root, helper)) notApplied(`${helperFile} would be written outside the app`);
 
   const after = bom + edited;
   const checked = [{ path, text: after }];
-  if (createHelper) checked.push({ path: HELPER_FILE, text: readFileSync(templatePath("idempotency.ts"), "utf8") });
+  if (createHelper) checked.push({ path: helperFile, text: readFileSync(templatePath("idempotency.ts"), "utf8") });
   const first = typeCheckStep(path, () => newTypeErrors(root, checked))?.[0];
   if (first !== undefined) notApplied(`the edited ${path} would not type-check: ${first}`);
 
@@ -166,7 +175,7 @@ function applyCodemod(root: string, tool: ToolInfo, edit: (source: Source) => (E
   if (createHelper) {
     mkdirSync(dirname(helper), { recursive: true });
     copyFileSync(templatePath("idempotency.ts"), helper);
-    files.push({ path: HELPER_FILE, before: null, after: readFileSync(helper, "utf8") });
+    files.push({ path: helperFile, before: null, after: readFileSync(helper, "utf8") });
   }
   return { applied: true, files };
 }
@@ -219,6 +228,7 @@ function readSource(root: string, path: string, text: string, sf: SourceFile): S
     }
   }
   const firstSpecifier = sf.getImportDeclarations()[0]?.getModuleSpecifier().getText();
+  const legacy = !existsSync(resolve(root, HELPER_FILE)) && existsSync(resolve(root, LEGACY_HELPER_FILE));
   return {
     root,
     path,
@@ -227,12 +237,14 @@ function readSource(root: string, path: string, text: string, sf: SourceFile): S
     eol: text.includes("\r\n") ? "\r\n" : "\n",
     quote: firstSpecifier?.startsWith("'") ? "'" : '"',
     helperImports,
+    helperFile: legacy ? LEGACY_HELPER_FILE : HELPER_FILE,
   };
 }
 
+/** Whether an import specifier of the tool file names the helper, under its current name or its earlier one. */
 function isHelperSpecifier(specifier: string, toolPath: string): boolean {
   if (!specifier.startsWith("./") && !specifier.startsWith("../")) return false;
-  return posix.join(posix.dirname(toolPath), specifier).replace(/\.[cm]?[jt]s$/, "") === HELPER_MODULE;
+  return HELPER_MODULES.includes(posix.join(posix.dirname(toolPath), specifier).replace(/\.[cm]?[jt]s$/, ""));
 }
 
 // ---------------------------------------------------------------- names
@@ -698,7 +710,8 @@ function importEdit(source: Source, names: readonly string[]): Edit | null {
     if (named && Node.isNamedImports(named)) return appendToBraces(source, named, named.getElements(), missing);
   }
 
-  const path = posix.relative(posix.dirname(source.path), HELPER_MODULE) + helperExtension(source, declarations);
+  const module = source.helperFile.replace(/\.ts$/, "");
+  const path = posix.relative(posix.dirname(source.path), module) + helperExtension(source, declarations);
   const specifier = path.startsWith("../") ? path : `./${path}`;
   const last = declarations.at(-1);
   const semicolon = last && !last.getText().endsWith(";") ? "" : ";";

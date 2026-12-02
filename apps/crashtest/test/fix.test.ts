@@ -26,7 +26,7 @@ function outcome(over: { beforeStars?: number | null; chosen?: "upstream-key" | 
   };
 }
 
-const FILES = ["examples/acme-support/agent/lib/crashtest-idempotency.ts", "examples/acme-support/agent/tools/refund_payment.ts"];
+const FILES = ["examples/acme-support/agent/lib/crashtest-idempotency.generated.ts", "examples/acme-support/agent/tools/refund_payment.ts"];
 
 const IMPROVED: FixResult = { tool: "refund_payment", before: 1, after: 5, strategy: "upstream-key", improved: true, worse: false, runs: 6, eve: "1.5.0" };
 
@@ -72,7 +72,7 @@ test("open_fix_pr refuses a summary that differs from the lab result", () => {
 
 test("the fix PR holds only the engine's patch files, and the approval must name them", () => {
   // Every file the engine's chosen candidates wrote (app-relative), kept only when git sees it changed.
-  const helper = { path: "agent/lib/crashtest-idempotency.ts", before: null, after: "x" };
+  const helper = { path: "agent/lib/crashtest-idempotency.generated.ts", before: null, after: "x" };
   const tool = { path: "agent/tools/refund_payment.ts", before: "a", after: "b" };
   const outcomes = [
     { tool: "refund_payment", chosen: { strategy: "upstream-key", files: [tool, helper] } },
@@ -81,7 +81,7 @@ test("the fix PR holds only the engine's patch files, and the approval must name
   ];
   const changed = [
     "examples/acme-support/agent/tools/refund_payment.ts",
-    "examples/acme-support/agent/lib/crashtest-idempotency.ts",
+    "examples/acme-support/agent/lib/crashtest-idempotency.generated.ts",
     "examples/acme-support/install-artifact.txt",
     "examples/acme-support/agent/tools/other.ts",
   ];
@@ -109,7 +109,7 @@ test("fixNotes keeps the engine's trade-off, store and production lines", () => 
     "Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.",
     "Store: the lab used the file store, which is for local runs only.",
     "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST).",
-    "Applied: agent/tools/send_email.ts, agent/lib/crashtest-idempotency.ts",
+    "Applied: agent/tools/send_email.ts, agent/lib/crashtest-idempotency.generated.ts",
   ].join("\n");
   assert.deepEqual(fixNotes(stdout), [
     "Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.",

@@ -101,7 +101,7 @@ test("the helper type-checks under noPropertyAccessFromIndexSignature", (t) => {
   });
   const root = tempApp(t, {}, tsconfig);
 
-  const errors = newTypeErrors(root, [{ path: "agent/lib/crashtest-idempotency.ts", text: readFileSync(templatePath("idempotency.ts"), "utf8") }]);
+  const errors = newTypeErrors(root, [{ path: "agent/lib/crashtest-idempotency.generated.ts", text: readFileSync(templatePath("idempotency.ts"), "utf8") }]);
 
   assert.deepEqual(errors, []);
 });

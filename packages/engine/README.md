@@ -168,8 +168,10 @@ its lane again, this time on a patched lab copy of the app. The app's files chan
    rated ★★★★★ or not evaluated gets no candidates.
 2. **Candidates.** Each strategy is a codemod applied to its own lab copy, `.crashtest/lab-fix-<strategy>`, which
    is then overlaid and discovered like any lab; the tool's lane runs on it, and the lab is removed afterwards. Both
-   codemods add the helper `agent/lib/crashtest-idempotency.ts` (unless the app already has that file) and build
-   an op-key from the session id, the turn id, the tool name and the identity fields, never from `ctx.callId` or
+   codemods add the helper `agent/lib/crashtest-idempotency.generated.ts` (unless the app already has that file;
+   an app with the helper under its earlier name, `agent/lib/crashtest-idempotency.ts`, keeps importing that one).
+   The name marks the helper as generated, so linters and formatters that skip `*.generated.*` files leave it alone,
+   and its exports are tagged `@public` for unused-export checkers such as knip. The codemods build an op-key from the session id, the turn id, the tool name and the identity fields, never from `ctx.callId` or
    free text. The identity fields are `--identity a,b`, else `identity.<tool>` from the configuration, else the
    defaults described under [Configuration](#configuration). When `execute` is a call such as
    `withAuth(async (input, ctx) => …)`, the codemods change the function it receives: the one arrow function or

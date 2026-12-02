@@ -8,7 +8,7 @@ import { applyLedgerGuard, applyUpstreamKey, type CodemodResult } from "../../sr
 import { templatePath } from "../../src/paths.ts";
 import type { ToolInfo } from "../../src/types.ts";
 
-const HELPER = "agent/lib/crashtest-idempotency.ts";
+const HELPER = "agent/lib/crashtest-idempotency.generated.ts";
 const HELPER_TEXT = readFileSync(templatePath("idempotency.ts"), "utf8");
 const IDENTITY = ["to", "orderId"];
 
@@ -30,7 +30,7 @@ export default defineTool({
 
 const NOTIFY_GUARDED = `import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";
+import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";
 
 export default defineTool({
   description: "Send an order notification to a customer.",
@@ -66,7 +66,7 @@ export default defineTool({
 
 const RESEND_KEYED = `import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { opKey } from "../lib/crashtest-idempotency";
+import { opKey } from "../lib/crashtest-idempotency.generated";
 
 export default defineTool({
   description: "Email an order confirmation.",
@@ -174,7 +174,7 @@ test("ledger-guard extends a destructured input and adds the context parameter o
     await fetch("https://api.acme-notify.test/v1/messages", { method: "POST", body: JSON.stringify({ to, text }) });
     return { sent: true };
   }),`,
-      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`,
+      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`,
     ),
   );
 });
@@ -187,7 +187,7 @@ test("ledger-guard writes an arrow as an expression body without async", (t) => 
   const block = toolSource(`  execute: async (input, ctx) => {${statements}},`);
   const bare = toolSource(`  execute: async input => {${statements}},`);
   const app = tempApp(t, { "agent/tools/block.ts": block, "agent/tools/bare.ts": bare });
-  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`;
+  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`;
 
   const after = appliedText(app, applyLedgerGuard(app, tool("block"), IDENTITY), "agent/tools/block.ts", block);
   assert.equal(
@@ -221,7 +221,7 @@ shipped\`;
     return { text };
   },`);
   const app = tempApp(t, { "agent/tools/arrow.ts": arrow, "agent/tools/method.ts": method });
-  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`;
+  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`;
 
   assert.equal(
     appliedText(app, applyLedgerGuard(app, tool("arrow"), ["orderId"]), "agent/tools/arrow.ts", arrow),
@@ -255,7 +255,7 @@ test("ledger-guard keeps the meaning of a destructured input it extends", (t) =>
     return { to, rest };
   },`);
   const app = tempApp(t, { "agent/tools/shadowed.ts": shadowed, "agent/tools/rest.ts": rest });
-  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`;
+  const imports = `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`;
 
   assert.equal(
     appliedText(app, applyLedgerGuard(app, tool("shadowed"), IDENTITY), "agent/tools/shadowed.ts", shadowed),
@@ -289,7 +289,7 @@ test("ledger-guard follows the .ts extension style, the line endings and the byt
   const app = tempApp(t, { "agent/tools/ext.ts": withExtension, "agent/tools/windows.ts": windows });
 
   const ext = appliedText(app, applyLedgerGuard(app, tool("ext"), IDENTITY), "agent/tools/ext.ts", withExtension);
-  assert.ok(ext.includes(`import { audit } from "../lib/audit.ts";\nimport { defaultStore, once, opKey } from "../lib/crashtest-idempotency.ts";\n`));
+  assert.ok(ext.includes(`import { audit } from "../lib/audit.ts";\nimport { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated.ts";\n`));
 
   const result = applyLedgerGuard(app, tool("windows"), IDENTITY);
   assert.equal(appliedText(app, result, "agent/tools/windows.ts", windows), `${bom}${NOTIFY_GUARDED.replaceAll("\n", "\r\n")}`);
@@ -334,6 +334,31 @@ test("the helper file is created once and never overwritten", (t) => {
   assert.equal(read(own, HELPER), edited);
 });
 
+/** Where an earlier version of fix put the helper. */
+const OLD_HELPER = "agent/lib/crashtest-idempotency.ts";
+
+test("an app with the helper under its old name keeps using it", (t) => {
+  const app = tempApp(t, { "agent/tools/notify.ts": NOTIFY, [OLD_HELPER]: HELPER_TEXT });
+
+  const result = applyLedgerGuard(app, tool("notify"), IDENTITY);
+
+  const after = appliedText(app, result, "agent/tools/notify.ts", NOTIFY);
+  assert.ok(after.includes(`import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`), after);
+  assert.deepEqual(
+    result.files.map((f) => f.path),
+    ["agent/tools/notify.ts"],
+  );
+  assert.equal(existsSync(join(app, ...HELPER.split("/"))), false);
+});
+
+test("a tool guarded through the old helper name is already guarded", (t) => {
+  const guarded = NOTIFY_GUARDED.replace("../lib/crashtest-idempotency.generated", "../lib/crashtest-idempotency");
+  const app = tempApp(t, { "agent/tools/notify.ts": guarded, [OLD_HELPER]: HELPER_TEXT });
+
+  assert.deepEqual(applyLedgerGuard(app, tool("notify"), IDENTITY), { applied: false, reason: "already guarded", files: [] });
+  assert.equal(read(app, "agent/tools/notify.ts"), guarded);
+});
+
 test("upstream-key replaces an Idempotency-Key tied to ctx.callId with an op-key on a Resend fetch", (t) => {
   const app = tempApp(t, { "agent/tools/email.ts": RESEND });
 
@@ -376,7 +401,7 @@ test("ledger-guard reads the parameters even when the body declares an identity 
       return { done: true };
     });
   },`,
-      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`,
+      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`,
     ),
   );
 });
@@ -437,7 +462,7 @@ test("upstream-key adds the header, the headers or the init a Stripe fetch is mi
     const rel = `agent/tools/${name}.ts`;
     assert.equal(
       appliedText(app, applyUpstreamKey(app, tool(name), IDENTITY), rel, stripeTool(before)),
-      stripeTool(after).replace(`import { z } from "zod";\n`, `import { z } from "zod";\nimport { opKey } from "../lib/crashtest-idempotency";\n`),
+      stripeTool(after).replace(`import { z } from "zod";\n`, `import { z } from "zod";\nimport { opKey } from "../lib/crashtest-idempotency.generated";\n`),
       name,
     );
   }
@@ -464,7 +489,7 @@ test("upstream-key keys a single fetch inside if and try blocks", (t) => {
     appliedText(app, result, "agent/tools/email.ts", source),
     toolSource(
       execute(`, headers: { "Idempotency-Key": opKey(ctx, { orderId: input.orderId, to: input.to }) }`),
-      `import { opKey } from "../lib/crashtest-idempotency";\n`,
+      `import { opKey } from "../lib/crashtest-idempotency.generated";\n`,
     ),
   );
 });
@@ -489,7 +514,7 @@ test("upstream-key then ledger-guard share one helper import", (t) => {
   const result = applyLedgerGuard(app, tool("email"), IDENTITY);
 
   const after = appliedText(app, result, "agent/tools/email.ts", RESEND_KEYED);
-  assert.ok(after.includes(`import { opKey, defaultStore, once } from "../lib/crashtest-idempotency";\n\n`));
+  assert.ok(after.includes(`import { opKey, defaultStore, once } from "../lib/crashtest-idempotency.generated";\n\n`));
   assert.equal(after.match(/crashtest-idempotency/g)?.length, 1);
   assert.deepEqual(applyUpstreamKey(app, tool("email"), IDENTITY), { applied: false, reason: "already guarded", files: [] });
 });
@@ -564,7 +589,7 @@ test("upstream-key keys the fetch inside a wrapped execute", (t) => {
     after,
     source
       .replace(`{ method: "POST" }`, `{ method: "POST", headers: { "Idempotency-Key": ${SORTED_KEY} } }`)
-      .replace(SCOPE_IMPORT, `${SCOPE_IMPORT}import { opKey } from "../lib/crashtest-idempotency";\n`),
+      .replace(SCOPE_IMPORT, `${SCOPE_IMPORT}import { opKey } from "../lib/crashtest-idempotency.generated";\n`),
   );
 });
 
@@ -754,7 +779,7 @@ test("a field added to a type-annotated input pattern needs the annotation to de
       return { text };
     });
   },`,
-      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency";\n`,
+      `import { defaultStore, once, opKey } from "../lib/crashtest-idempotency.generated";\n`,
     ),
   );
 });
@@ -764,12 +789,12 @@ test("the helper import gets the extension the app resolves", (t) => {
     `{"compilerOptions":{"strict":true,"noEmit":true,"module":"NodeNext"${options}},"include":["agent/**/*.ts"]}`;
   const withRelative = NOTIFY.replace(`import { z } from "zod";\n`, `import { z } from "zod";\nimport { x } from "./x.js";\n`);
   const cases: { name: string; files: Record<string, string>; source: string; specifier: string }[] = [
-    { name: "nodenext", files: { "tsconfig.json": nodeNext("") }, source: NOTIFY, specifier: "../lib/crashtest-idempotency.js" },
+    { name: "nodenext", files: { "tsconfig.json": nodeNext("") }, source: NOTIFY, specifier: "../lib/crashtest-idempotency.generated.js" },
     {
       name: "nodenext with .ts imports",
       files: { "tsconfig.json": nodeNext(`,"allowImportingTsExtensions":true`) },
       source: NOTIFY,
-      specifier: "../lib/crashtest-idempotency.ts",
+      specifier: "../lib/crashtest-idempotency.generated.ts",
     },
     {
       name: "nodenext from an extended tsconfig with comments",
@@ -778,14 +803,14 @@ test("the helper import gets the extension the app resolves", (t) => {
         "tsconfig.base.json": `{ "compilerOptions": { "strict": true, "noEmit": true, "moduleResolution": "nodenext", "module": "nodenext" } }`,
       },
       source: NOTIFY,
-      specifier: "../lib/crashtest-idempotency.js",
+      specifier: "../lib/crashtest-idempotency.generated.js",
     },
-    { name: "no tsconfig", files: {}, source: NOTIFY, specifier: "../lib/crashtest-idempotency" },
+    { name: "no tsconfig", files: {}, source: NOTIFY, specifier: "../lib/crashtest-idempotency.generated" },
     {
       name: "a relative .js import",
       files: { "agent/tools/x.ts": "export const x = 1;\n" },
       source: withRelative,
-      specifier: "../lib/crashtest-idempotency.js",
+      specifier: "../lib/crashtest-idempotency.generated.js",
     },
   ];
 

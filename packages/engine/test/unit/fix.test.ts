@@ -46,9 +46,9 @@ function read(root: string, path: string): string | null {
 }
 
 const TOOL = "agent/tools/naive.ts";
-const HELPER = "agent/lib/crashtest-idempotency.ts";
+const HELPER = "agent/lib/crashtest-idempotency.generated.ts";
 const FILES: CodemodFile[] = [
-  { path: TOOL, before: "export default 1;\r\nconst text = 'x';", after: "import { once } from '../lib/crashtest-idempotency';\r\nexport default once;\r\nconst text = 'x';" },
+  { path: TOOL, before: "export default 1;\r\nconst text = 'x';", after: "import { once } from '../lib/crashtest-idempotency.generated';\r\nexport default once;\r\nconst text = 'x';" },
   { path: HELPER, before: null, after: "export function once() {}\n" },
 ];
 
@@ -121,7 +121,7 @@ test("severity orders clean, then phantom-failure and lost-effect, then dup, the
 test("the patch diffs a/<path> to b/<path> and creates new files from /dev/null", () => {
   const patch = patchOf(FILES);
   assert.match(patch, /^--- a\/agent\/tools\/naive\.ts\n\+\+\+ b\/agent\/tools\/naive\.ts\n@@ /m);
-  assert.match(patch, /^--- \/dev\/null\n\+\+\+ b\/agent\/lib\/crashtest-idempotency\.ts\n@@ -0,0 \+1,1 @@\n\+export function once\(\) \{\}\n/m);
+  assert.match(patch, /^--- \/dev\/null\n\+\+\+ b\/agent\/lib\/crashtest-idempotency\.generated\.ts\n@@ -0,0 \+1,1 @@\n\+export function once\(\) \{\}\n/m);
   assert.doesNotMatch(patch, /^={10,}$/m, "no jsdiff underline between files");
 });
 

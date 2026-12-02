@@ -48,7 +48,7 @@ lanes; crashtest ignores it, and says why, when it was made at another commit or
 app has uncommitted changes now.
 
 Add `--apply` to write each chosen patch into the app, then `run` again to see every evaluated tool at 5 stars. The
-patches add `agent/lib/crashtest-idempotency.ts`. To put the example back for the next demo, run
+patches add `agent/lib/crashtest-idempotency.generated.ts`. To put the example back for the next demo, run
 `git checkout -- examples/acme-support` and delete `examples/acme-support/agent/lib/`.
 
 The `ledger-guard` patches keep their records in files under `.crashtest-idempotency/` in the working directory of

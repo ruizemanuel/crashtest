@@ -33,14 +33,14 @@ test("fix: ledger-guard takes naive from 1 to 5 stars in the lab and leaves the 
   assert.equal(chosen.after?.stars, 5, detail);
   assert.equal(chosen.eveVersion, "1.5.0");
   assert.ok((chosen.runs ?? 0) >= 6, `a lane makes at least six runs, made ${chosen.runs}`);
-  assert.deepEqual(chosen.files?.map((file) => file.path), ["agent/tools/naive.ts", "agent/lib/crashtest-idempotency.ts"]);
+  assert.deepEqual(chosen.files?.map((file) => file.path), ["agent/tools/naive.ts", "agent/lib/crashtest-idempotency.generated.ts"]);
 
   assert.equal(patchPath, ".crashtest/fix/naive.patch");
   const patch = readFileSync(join(zooDir, ".crashtest", "fix", "naive.patch"), "utf8");
   t.diagnostic(patch.split("\n").slice(0, 40).join("\n"));
   assert.match(patch, /once\(/);
   assert.ok(patch.includes("--- a/agent/tools/naive.ts\n+++ b/agent/tools/naive.ts\n"), "the tool file is patched");
-  assert.ok(patch.includes("--- /dev/null\n+++ b/agent/lib/crashtest-idempotency.ts\n"), "the helper is created");
+  assert.ok(patch.includes("--- /dev/null\n+++ b/agent/lib/crashtest-idempotency.generated.ts\n"), "the helper is created");
   const recorded = JSON.parse(readFileSync(join(outDir, "fix", "naive.json"), "utf8")) as FixOutcome;
   assert.deepEqual(recorded, JSON.parse(JSON.stringify(outcome)), "naive.json records the outcome");
 
