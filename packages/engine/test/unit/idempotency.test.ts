@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Node, Project } from "ts-morph";
 import {
   defaultStore,
   fileStore,
@@ -11,6 +13,7 @@ import {
   opKey,
   OutcomeUnknownError,
   redisRestStore,
+  StoreUnavailableError,
   type OpRecord,
   type Store,
 } from "../../templates/idempotency.ts";
@@ -288,6 +291,62 @@ test("a lost create race re-reads the record and applies the same rules", async 
   assert.equal(runs, 0);
 });
 
+test("once runs the effect unguarded when the store is unavailable, warning once", async (t) => {
+  const warnings = captureWarnings(t);
+  const unavailable: Store = {
+    async get() {
+      return null;
+    },
+    async create() {
+      throw new StoreUnavailableError("fileStore: cannot write .crashtest-idempotency (EROFS)");
+    },
+    async put() {
+      throw new Error("put must not be called without a started record");
+    },
+  };
+  let runs = 0;
+  assert.equal(await once("k1", unavailable, async () => `sent ${++runs}`), "sent 1");
+  assert.equal(await once("k2", unavailable, async () => `sent ${++runs}`), "sent 2");
+  assert.equal(runs, 2);
+  assert.equal(warnings.length, 1);
+  const text = warnings[0]!.join(" ");
+  assert.match(text, /protection is off/);
+  assert.match(text, /UPSTASH_REDIS_REST_URL/);
+  assert.match(text, /EROFS/);
+});
+
+test("once still fails when a store fails for another reason", async () => {
+  const broken: Store = {
+    async get() {
+      return null;
+    },
+    async create() {
+      throw new Error("boom");
+    },
+    async put() {},
+  };
+  let runs = 0;
+  await assert.rejects(
+    once("k1", broken, async () => ++runs),
+    /boom/,
+  );
+  assert.equal(runs, 0);
+});
+
+test("every export of the helper is tagged @public", () => {
+  const path = fileURLToPath(new URL("../../templates/idempotency.ts", import.meta.url));
+  const project = new Project({ useInMemoryFileSystem: true });
+  const sf = project.createSourceFile("idempotency.ts", readFileSync(path, "utf8"));
+  const exported = [...sf.getExportedDeclarations().entries()];
+  assert.ok(exported.length >= 9, `found ${exported.length} exports`);
+  for (const [name, declarations] of exported) {
+    for (const declaration of declarations) {
+      const tags = Node.isJSDocable(declaration) ? declaration.getJsDocs().flatMap((doc) => doc.getTags().map((tag) => tag.getTagName())) : [];
+      assert.ok(tags.includes("public"), `${name} has no @public tag`);
+    }
+  }
+});
+
 // ---------------------------------------------------------------- fileStore
 
 test("fileStore reads nothing for a missing record and refuses to create over an existing one", async (t) => {
@@ -305,7 +364,38 @@ test("fileStore put replaces the record atomically and leaves no temp files behi
   await store.create("k1", STARTED);
   await store.put("k1", { state: "done", result: { id: 7, tags: ["a"] } });
   assert.deepEqual(await store.get("k1"), { state: "done", result: { id: 7, tags: ["a"] } });
-  assert.deepEqual(readdirSync(dir), ["k1.json"]);
+  assert.deepEqual(readdirSync(dir).sort(), [".gitignore", "k1.json"]);
+});
+
+test("the file store writes a .gitignore with * when it creates its directory, and keeps an existing one", async (t) => {
+  const dir = join(tempDir(t), "records");
+  await fileStore(dir).create("k1", STARTED);
+  assert.equal(readFileSync(join(dir, ".gitignore"), "utf8"), "*\n");
+
+  const own = join(tempDir(t), "own");
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, ".gitignore"), "keep\n");
+  const store = fileStore(own);
+  await store.create("k1", STARTED);
+  await store.put("k1", { state: "done", result: 1 });
+  assert.equal(readFileSync(join(own, ".gitignore"), "utf8"), "keep\n");
+});
+
+test("the file store reports an unwritable directory as unavailable", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const parent = join(tempDir(t), "read-only");
+  mkdirSync(parent, { recursive: true });
+  chmodSync(parent, 0o555);
+  // Restored here, not in t.after: the temp directory is removed by an earlier after hook.
+  try {
+    await assert.rejects(fileStore(join(parent, "records")).create("k1", STARTED), (error: unknown) => {
+      assert.ok(error instanceof StoreUnavailableError);
+      assert.equal(error.code, "STORE_UNAVAILABLE");
+      assert.match(error.message, /records/);
+      return true;
+    });
+  } finally {
+    chmodSync(parent, 0o755);
+  }
 });
 
 test("fileStore keeps a result of undefined", async (t) => {
@@ -354,7 +444,7 @@ test("fileStore only writes inside its directory and rejects keys that are not p
   const hex = opKey(CTX, { orderId: "o1" });
   assert.equal(await store.create(hex, STARTED), true);
   assert.equal(await store.create("order-42_a", STARTED), true);
-  assert.deepEqual(readdirSync(join(root, "records")).sort(), [`${hex}.json`, "order-42_a.json"].sort());
+  assert.deepEqual(readdirSync(join(root, "records")).sort(), [".gitignore", `${hex}.json`, "order-42_a.json"].sort());
 });
 
 test("fileStore takes its directory from CRASHTEST_IDEMPOTENCY_DIR, then from .crashtest-idempotency", async (t) => {
@@ -365,12 +455,12 @@ test("fileStore takes its directory from CRASHTEST_IDEMPOTENCY_DIR, then from .c
   const fromEnv = join(root, "from-env");
   setEnv(t, { CRASHTEST_IDEMPOTENCY_DIR: fromEnv });
   await fileStore().create("k1", STARTED);
-  assert.deepEqual(readdirSync(fromEnv), ["k1.json"]);
+  assert.deepEqual(readdirSync(fromEnv).sort(), [".gitignore", "k1.json"]);
 
   setEnv(t, { CRASHTEST_IDEMPOTENCY_DIR: undefined });
   process.chdir(root);
   await fileStore().create("k2", STARTED);
-  assert.deepEqual(readdirSync(join(root, ".crashtest-idempotency")), ["k2.json"]);
+  assert.deepEqual(readdirSync(join(root, ".crashtest-idempotency")).sort(), [".gitignore", "k2.json"]);
 });
 
 // ---------------------------------------------------------------- redisRestStore
@@ -486,6 +576,6 @@ test("defaultStore falls back to the file store when a variable is missing or em
   assert.equal(await defaultStore().create("k3", STARTED), true);
 
   assert.deepEqual(calls, []);
-  assert.deepEqual(readdirSync(dir).sort(), ["k1.json", "k2.json", "k3.json"]);
+  assert.deepEqual(readdirSync(dir).sort(), [".gitignore", "k1.json", "k2.json", "k3.json"]);
   assert.equal(readFileSync(join(dir, "k1.json"), "utf8"), JSON.stringify(STARTED));
 });

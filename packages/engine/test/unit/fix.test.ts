@@ -190,8 +190,8 @@ test("a chosen ledger-guard prints the lab result, the trade-off and the store n
     text,
     "In lab: naive ★☆☆☆☆ → ★★★★★ with ledger-guard (14 runs, eve 1.5.0). Patch: .crashtest/fix/naive.patch\n" +
       "Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.\n" +
-      "Store: the lab used the file store, which is for local runs only and keeps its records in .crashtest-idempotency/ in the working directory of eve dev (the app root); add that directory to .gitignore.\n" +
-      "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST).\n",
+      "Store: the lab used the file store, which keeps one record per operation in .crashtest-idempotency/ (a directory that ignores itself in git) in the working directory of eve dev.\n" +
+      "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST). Without them, where the file store cannot be written (a read-only deployment such as Vercel Functions), the protection is off and the tool runs as it did before the fix; a warning is logged once per process.\n",
   );
   assert.doesNotMatch(text, BANNED);
 });

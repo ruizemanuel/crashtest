@@ -205,8 +205,8 @@ For each tool, stdout gets one result:
 ```
 In lab: send_message ★☆☆☆☆ → ★★★★★ with ledger-guard (14 runs, eve 1.5.0). Patch: .crashtest/fix/send_message.patch
 Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.
-Store: the lab used the file store, which is for local runs only and keeps its records in .crashtest-idempotency/ in the working directory of eve dev (the app root); add that directory to .gitignore.
-Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST).
+Store: the lab used the file store, which keeps one record per operation in .crashtest-idempotency/ (a directory that ignores itself in git) in the working directory of eve dev.
+Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST). Without them, where the file store cannot be written (a read-only deployment such as Vercel Functions), the protection is off and the tool runs as it did before the fix; a warning is logged once per process.
 ```
 
 The runs are those of the chosen candidate's lane. The extra lines appear only for `ledger-guard`:
@@ -218,10 +218,13 @@ The runs are those of the chosen candidate's lane. The extra lines appear only f
   over REST, a durable store that every instance and every deployment of the app shares. **Production requires
   it.** Without them it falls back to the file store, which is for local runs only: one JSON file per operation in
   `.crashtest-idempotency/` in the working directory of `eve dev` (the app root, unless `CRASHTEST_IDEMPOTENCY_DIR`
-  names another directory). Add `.crashtest-idempotency/` to the app's `.gitignore`: the records are run state, not
-  code, and while the directory is untracked the app reads as having uncommitted changes, so `fix --report` ignores
-  the report. The lab ran with the file store: it removes `UPSTASH_REDIS_REST_TOKEN` with the other
-  credential-looking variables (unless `env` in the configuration sets it).
+  names another directory). When it creates that directory it writes a `.gitignore` with `*` in it, so the records
+  stay out of git, out of the repo's formatter and linter, and out of the uncommitted changes that `fix --report`
+  looks at. Where the file store cannot be written either (`EROFS`, `EACCES` or `EPERM`, as on a read-only
+  deployment such as Vercel Functions), the protection is off: the tool runs as it did before the fix, and a warning
+  is logged once per process. A Redis store that fails still makes the call fail. The lab ran with the file store:
+  it removes `UPSTASH_REDIS_REST_TOKEN` with the other credential-looking variables (unless `env` in the
+  configuration sets it).
 
 When no candidate improves the tool, it prints `No candidate improved <tool>; nothing written.` and no patch is
 written. A tool that gets no candidates prints `No fix needed for <tool>: ★★★★★ (5/5) in lab.` or
