@@ -565,5 +565,8 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   not refused in the lab, and such a tool can rate higher than its real behavior warrants.
 - What a wrapper around `execute` does before it calls the function is outside the guard: `fix` changes only the
   function the wrapper receives.
+- `fix` formats the edited tool file only with a formatter whose configuration is at the app's root (oxfmt, biome or
+  prettier, in that order) and only when the original file is already formatted with it. A formatter configured only
+  above the app (at a monorepo's root) is not found: the patch is not formatted, and no `Format:` line says so.
 - A report covers one eve version (the one installed in the app) and one platform and Node version, both recorded
   in `report.json`.
