@@ -305,8 +305,8 @@ Each tool in `report.json` lists its `identity` fields and their `identitySource
 in the configuration names them, `default` when they are the defaults described under
 [Configuration](#configuration). Reports written before the field existed do not have it.
 
-crashtest writes `.crashtest/.gitignore`, which ignores `lab/`, `lab-*/` and `runs/`, so the report and the badge
-can be committed.
+crashtest writes `.crashtest/.gitignore`, which ignores `lab/`, `lab-*/`, `runs/`, `lanes/` and `fix/`, so the
+report and the badge can be committed, and a formatter or linter that honors `.gitignore` does not check the rest.
 
 ## How a run works
 

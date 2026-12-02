@@ -146,7 +146,8 @@ test("outDir .gitignore", () => {
 
     const lab = createLab(app);
 
-    assert.equal(readFileSync(join(lab.outDir, ".gitignore"), "utf8"), "lab/\nlab-*/\nruns/\nlanes/\n");
+    // The fix's patches and outcomes are outputs too: a formatter that honors .gitignore must not check them.
+    assert.equal(readFileSync(join(lab.outDir, ".gitignore"), "utf8"), "lab/\nlab-*/\nruns/\nlanes/\nfix/\n");
     assert.equal(lab.outDir, join(app, ".crashtest"));
   });
 });
@@ -178,7 +179,7 @@ test("custom outDir and labDir are honored and the output directory is never cop
 
     assert.equal(lab.labDir, labDir);
     assert.deepEqual(listFiles(labDir), [".gitignore", "a.ts", "c.log", "package.json", "src/deep/nested.ts"]);
-    assert.equal(readFileSync(join(outDir, ".gitignore"), "utf8"), "lab/\nlab-*/\nruns/\nlanes/\n");
+    assert.equal(readFileSync(join(outDir, ".gitignore"), "utf8"), "lab/\nlab-*/\nruns/\nlanes/\nfix/\n");
   });
 });
 
