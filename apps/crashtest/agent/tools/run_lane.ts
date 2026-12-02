@@ -1,7 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { jobState, laneResult, startLaneJob, stopLab } from "../lib/lab-steps.ts";
+import { jobState, laneResult, startLaneJob } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
   description:
@@ -13,11 +13,9 @@ export default defineWorkflowTool({
   }),
   async execute({ auditId, tool }) {
     "use workflow";
-    // A failed or timed-out lane stops the lab, which also ends a lane that is still running.
-    const fail = async (error: string) => {
-      await stopLab(auditId);
-      return { error };
-    };
+    // A failed or timed-out lane leaves the lab running: other lanes may be running beside it. The lab stops at
+    // aggregate_report, or at its timeout.
+    const fail = (error: string) => ({ error });
     const started = await startLaneJob(auditId, tool);
     if (!started.ok) return fail(started.error);
     const job = `lane-${tool}`;

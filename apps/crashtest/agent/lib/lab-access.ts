@@ -39,3 +39,10 @@ export async function savedPlan(box: LabBox): Promise<SavedPlan | null> {
   const text = await box.readText(".ct/plan.json");
   return text === null ? null : (JSON.parse(text) as SavedPlan);
 }
+
+/** The `owner/repo` an audit's lab was made for, from its checked spec. */
+export async function labRepository(auditId: string): Promise<{ ok: true; repository: string } | Failure> {
+  const lab = await openLab(auditId);
+  if ("ok" in lab) return lab;
+  return { ok: true, repository: lab.spec.repository };
+}

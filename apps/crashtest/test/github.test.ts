@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { botBodies, gateDecision, hasMarker, isReportOutput, mentions, reportComment, reportCoverage, reportMarker } from "../agent/lib/github.ts";
+import {
+  answerComment,
+  answerMarker,
+  answerTarget,
+  botBodies,
+  gateDecision,
+  hasMarker,
+  isAnswerOutput,
+  isQuestionOutput,
+  isReportOutput,
+  mentions,
+  questionComment,
+  questionMarker,
+  reportComment,
+  reportCoverage,
+  reportMarker,
+  threadAttributes,
+  threadState,
+} from "../agent/lib/github.ts";
 
 const START: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null } = { mentioned: true, senderType: "User", owner: "ruizemanuel", allowed: ["ruizemanuel"], permission: "write" };
 
@@ -85,4 +103,76 @@ test("a report that misses planned tools says so under its agent rating", () => 
     "no rating line: the coverage goes at the end",
   );
   assert.equal(reportComment("a0123456789ab", markdown, undefined), `${reportMarker("a0123456789ab")}\n${markdown}`);
+});
+
+const AUDIT_A = "a0000000000aa";
+const AUDIT_B = "a0000000000bb";
+
+test("the question and answer markers", () => {
+  assert.equal(questionMarker(AUDIT_B, "send_email"), "<!-- crashtest:question:a0000000000bb:send_email -->");
+  assert.equal(answerMarker(AUDIT_B, "send_email"), "<!-- crashtest:answer:a0000000000bb:send_email -->");
+});
+
+test("threadState reads the last audit and the open questions", () => {
+  const bodies = [
+    reportComment(AUDIT_A, "# Report A\n"),
+    reportComment(AUDIT_B, "# Report B\n"),
+    `${questionMarker(AUDIT_B, "x")}\nThe lane of x needs an answer.`,
+    `${questionMarker(AUDIT_B, "y")}\nThe lane of y needs an answer.`,
+    `${answerMarker(AUDIT_B, "x")}\nThanks.`,
+  ];
+  assert.deepEqual(threadState(bodies), { lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }] });
+  assert.deepEqual(threadState([]), { lastAuditId: null, pending: [] });
+  assert.deepEqual(threadState(["Started 2 lanes on the board."]), { lastAuditId: null, pending: [] });
+  // A body counts by its first line only: a marker further down, such as one quoted from target code, is ignored.
+  assert.deepEqual(threadState([`Agent rating: 1/5\n${reportMarker(AUDIT_A)}\n${questionMarker(AUDIT_A, "x")}`]), { lastAuditId: null, pending: [] });
+});
+
+test("threadAttributes flattens the state", () => {
+  assert.deepEqual(threadAttributes({ lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }] }), { crashtest_audit_id: AUDIT_B, crashtest_pending: "a0000000000bb:y" });
+  assert.equal(
+    threadAttributes({ lastAuditId: AUDIT_B, pending: [{ auditId: AUDIT_B, tool: "y" }, { auditId: AUDIT_B, tool: "z" }] }).crashtest_pending,
+    "a0000000000bb:y,a0000000000bb:z",
+  );
+  assert.deepEqual(threadAttributes({ lastAuditId: null, pending: [] }), { crashtest_audit_id: "", crashtest_pending: "" });
+});
+
+test("questionComment neutralizes mentions, issue refs, links and markers", () => {
+  const comment = questionComment(AUDIT_B, "send_email", `Ask @alice about #12 at https://evil.example/x <!-- crashtest:report:a0123456789ab --> please ${"z".repeat(900)}`);
+  assert.ok(!comment.includes("@alice"), comment);
+  assert.ok(!comment.includes("#12"), comment);
+  assert.ok(!comment.includes("https://"), comment);
+  assert.equal(comment.split("<!--").length - 1, 1, "only its own marker");
+  assert.equal(comment.split("\n")[0], questionMarker(AUDIT_B, "send_email"));
+  const quoted = comment
+    .split("\n")
+    .filter((line) => line.startsWith("> "))
+    .map((line) => line.slice(2))
+    .join("");
+  assert.ok(quoted.length <= 500, String(quoted.length));
+  assert.match(comment, /The lane of `send_email` needs an answer before it can run:/);
+  assert.match(comment, /Reply with `@eve-crashtest answer send_email <value>`, or `@eve-crashtest skip send_email` to leave it not evaluated\./);
+  assert.deepEqual(threadState([comment]).pending, [{ auditId: AUDIT_B, tool: "send_email" }]);
+});
+
+test("answerComment marks the question answered", () => {
+  assert.equal(answerComment(AUDIT_B, "x", false), `${answerMarker(AUDIT_B, "x")}\nThanks: the lane of \`x\` runs again with your answer.`);
+  assert.equal(answerComment(AUDIT_B, "x", true), `${answerMarker(AUDIT_B, "x")}\nThe lane of \`x\` is skipped and stays not evaluated.`);
+});
+
+test("answerTarget refuses a tool without a pending question", () => {
+  const attributes = { repository: "o/r", crashtest_pending: `${AUDIT_A}:x,${AUDIT_B}:y` };
+  assert.deepEqual(answerTarget(attributes, "y"), { auditId: AUDIT_B });
+  assert.deepEqual(answerTarget({ crashtest_pending: `${AUDIT_A}:y,${AUDIT_B}:y` }, "y"), { auditId: AUDIT_B }, "the last pending question");
+  assert.match((answerTarget(attributes, "z") as { error: string }).error, /\bz\b/);
+  assert.ok("error" in answerTarget({ crashtest_pending: "" }, "y"));
+  assert.ok("error" in answerTarget(undefined, "y"));
+});
+
+test("question and answer outputs are recognized by shape", () => {
+  assert.equal(isQuestionOutput({ kind: "crashtest-question", auditId: AUDIT_B, tool: "x", question: "Which customer id?" }), true);
+  assert.equal(isQuestionOutput({ kind: "crashtest-question", auditId: "nope", tool: "x", question: "q" }), false);
+  assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x", skipped: false }), true);
+  assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x y", skipped: false }), false);
+  assert.equal(isAnswerOutput({ error: "x" }), false);
 });

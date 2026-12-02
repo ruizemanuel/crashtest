@@ -80,7 +80,7 @@ test("create tags the sandbox with its clone directory", () => {
     name: "ct-a0123456789ab",
     source: { type: "git", url: "https://github.com/ruizemanuel/crashtest.git", depth: 1 },
     image: LAB_IMAGE,
-    resources: { vcpus: 2 },
+    resources: { vcpus: 4 },
     timeout: LAB_TIMEOUT_MS,
     persistent: true,
     networkPolicy: LAB_INSTALL_POLICY,

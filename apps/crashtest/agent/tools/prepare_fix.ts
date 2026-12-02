@@ -14,17 +14,20 @@ export default defineWorkflowTool({
     "crashes it again. Returns each tool's stars before and after, its identity and the changed files. Takes several " +
     "minutes. Opens no pull request.",
   inputSchema: z.object({
-    auditId: z.string().describe("The auditId of the audit whose report rated these tools."),
-    tools: z.array(z.string()).describe("1 to 3 tools from the report's belowFour list."),
+    auditId: z.string().optional().describe("The auditId of the audit whose report rated these tools. Default: this thread's last audit."),
+    tools: z.array(z.string()).optional().describe("1 to 3 tools from the report's belowFour list. Default: the report's tools below 4 stars, at most 3."),
   }),
-  async execute({ auditId, tools }, ctx) {
+  async execute(input, ctx) {
     "use workflow";
+    // On GitHub the thread's last audit comes from the bot's report markers (onComment puts it in the auth).
+    const auditId = input.auditId ?? ctx.session.auth.current?.attributes?.crashtest_audit_id ?? "";
+    if (typeof auditId !== "string" || auditId === "") return { error: "no audit in this thread yet" };
     // Every failure stops the lab (ending a fix that is still running); its files stay.
     const fail = async (error: string) => {
       await stopLab(auditId);
       return { error };
     };
-    const targets = await fixTargets(auditId, tools);
+    const targets = await fixTargets(auditId, input.tools);
     if (!targets.ok) return fail(targets.error);
 
     // The fixer chooses only the identities the repository's config does not declare; the engine reads the others.

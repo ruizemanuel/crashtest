@@ -98,6 +98,14 @@ function runnableTool(discovery: Discovery, name: string): ToolInfo {
   return tool;
 }
 
+/**
+ * The lab directory of one tool's lane: lanes of different tools copy the app into different directories, so they can
+ * run at the same time on one app.
+ */
+export function laneLabDir(outDir: string, tool: string): string {
+  return join(outDir, `lab-lane-${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`);
+}
+
 /** Runs one tool's lane and saves it to `<app>/.crashtest/lanes/<tool>.json`, for a later `report`. */
 async function runSavedLane(lab: Lab, discovery: Discovery, tool: ToolInfo, o: { config: CrashtestConfig; onProgress?: (line: string) => void }): Promise<LaneResult> {
   const lane = await runLane({ lab, tool, config: o.config, onProgress: o.onProgress });
@@ -110,11 +118,13 @@ async function runSavedLane(lab: Lab, discovery: Discovery, tool: ToolInfo, o: {
  * evidence stays in `<outDir>/runs/<tool>/`.
  */
 export async function auditLane(o: AuditLaneOptions): Promise<{ lane: LaneResult; tool: ToolInfo; eve: EveFacts }> {
-  return withLab(appDirOf(o.appDir), o.config, o.keepLab ?? false, o.onProgress, async (lab, discovery) => {
+  const appDir = appDirOf(o.appDir);
+  const labDir = laneLabDir(join(appDir, ".crashtest"), o.tool);
+  return withLab(appDir, o.config, o.keepLab ?? false, o.onProgress, async (lab, discovery) => {
     const tool = runnableTool(discovery, o.tool);
     const lane = await runSavedLane(lab, discovery, tool, o);
     return { lane, tool, eve: discovery.eve };
-  });
+  }, labDir);
 }
 
 /** The report of the lanes saved in `<app>/.crashtest/lanes/`, written like `audit` writes it. No lab is made. */
@@ -173,8 +183,9 @@ async function withLab<T>(
   keep: boolean,
   onProgress: ((line: string) => void) | undefined,
   work: (lab: Lab, discovery: Discovery) => Promise<T>,
+  labDir?: string,
 ): Promise<T> {
-  const lab = createLab(appDir);
+  const lab = createLab(appDir, { labDir });
   try {
     applyOverlay(lab.labDir);
     return await work(lab, await discover(lab, config));

@@ -28,6 +28,42 @@ export function reportMarker(auditId: string): string {
   return `<!-- crashtest:report:${auditId} -->`;
 }
 
+export function questionMarker(auditId: string, tool: string): string {
+  return `<!-- crashtest:question:${auditId}:${tool} -->`;
+}
+
+export function answerMarker(auditId: string, tool: string): string {
+  return `<!-- crashtest:answer:${auditId}:${tool} -->`;
+}
+
+export type ThreadState = { lastAuditId: string | null; pending: { auditId: string; tool: string }[] };
+
+const MARKER_LINE = /^<!-- crashtest:(report|question|answer):(a[0-9a-f]{12})(?::([A-Za-z0-9_-]{1,64}))? -->$/;
+
+/**
+ * What the bot's comments say about the thread: the audit of the last report, and the questions with no answer yet,
+ * in thread order. A comment counts by its first line only, where the bot puts its marker.
+ */
+export function threadState(bodies: string[]): ThreadState {
+  let lastAuditId: string | null = null;
+  const questions: { auditId: string; tool: string }[] = [];
+  const answered = new Set<string>();
+  for (const body of bodies) {
+    const match = MARKER_LINE.exec(body.split("\n", 1)[0]!.trim());
+    if (match === null) continue;
+    const [, kind, auditId, tool] = match as unknown as [string, string, string, string | undefined];
+    if (kind === "report" && tool === undefined) lastAuditId = auditId;
+    else if (kind === "question" && tool !== undefined) questions.push({ auditId, tool });
+    else if (kind === "answer" && tool !== undefined) answered.add(`${auditId}:${tool}`);
+  }
+  return { lastAuditId, pending: questions.filter((q) => !answered.has(`${q.auditId}:${q.tool}`)) };
+}
+
+/** The thread state as the auth attributes onComment adds to a turn (attributes are strings). */
+export function threadAttributes(state: ThreadState): { crashtest_audit_id: string; crashtest_pending: string } {
+  return { crashtest_audit_id: state.lastAuditId ?? "", crashtest_pending: state.pending.map((q) => `${q.auditId}:${q.tool}`).join(",") };
+}
+
 export type ReportCoverage = { planned: number; total: number; text: string };
 
 /**
@@ -80,4 +116,76 @@ export function isReportOutput(output: unknown): output is { auditId: string; ma
   if (typeof output !== "object" || output === null) return false;
   const { auditId, markdown } = output as Record<string, unknown>;
   return typeof auditId === "string" && /^a[0-9a-f]{12}$/.test(auditId) && typeof markdown === "string" && markdown !== "";
+}
+
+const AUDIT_ID = /^a[0-9a-f]{12}$/;
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const QUESTION_MAX = 500;
+
+/**
+ * A question for the thread, written by a worker that read target code: it mentions nobody, links no issue or page,
+ * carries no marker and no Markdown link or HTML, and is at most 500 characters on one line.
+ */
+export function sanitizeQuestion(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .replaceAll("<!--", "")
+    .replaceAll("-->", "")
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link removed]")
+    .replaceAll("@", "")
+    .replace(/#(\d+)/g, "$1")
+    .replace(/\bGH-(\d+)/gi, "GH $1")
+    .replaceAll("](", "] (")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›")
+    .trim()
+    .slice(0, QUESTION_MAX);
+}
+
+/** The comment that asks the thread a lane's question; its marker makes it a pending question. */
+export function questionComment(auditId: string, tool: string, question: string): string {
+  return [
+    questionMarker(auditId, tool),
+    `The lane of \`${tool}\` needs an answer before it can run:`,
+    "",
+    `> ${sanitizeQuestion(question)}`,
+    "",
+    `Reply with \`@eve-crashtest answer ${tool} <value>\`, or \`@eve-crashtest skip ${tool}\` to leave it not evaluated.`,
+  ].join("\n");
+}
+
+/** The comment that closes a lane's question. */
+export function answerComment(auditId: string, tool: string, skipped: boolean): string {
+  const text = skipped ? `The lane of \`${tool}\` is skipped and stays not evaluated.` : `Thanks: the lane of \`${tool}\` runs again with your answer.`;
+  return `${answerMarker(auditId, tool)}\n${text}`;
+}
+
+function isAuditTool(o: Record<string, unknown>): boolean {
+  return typeof o.auditId === "string" && AUDIT_ID.test(o.auditId) && typeof o.tool === "string" && TOOL_NAME.test(o.tool);
+}
+
+/** relay_question's output, which `call.settled` posts as a question comment. */
+export function isQuestionOutput(output: unknown): output is { kind: "crashtest-question"; auditId: string; tool: string; question: string } {
+  if (typeof output !== "object" || output === null) return false;
+  const o = output as Record<string, unknown>;
+  return o.kind === "crashtest-question" && isAuditTool(o) && typeof o.question === "string";
+}
+
+/** answer_lane's output, which `call.settled` posts as an answer comment. */
+export function isAnswerOutput(output: unknown): output is { kind: "crashtest-answer"; auditId: string; tool: string; skipped: boolean } {
+  if (typeof output !== "object" || output === null) return false;
+  const o = output as Record<string, unknown>;
+  return o.kind === "crashtest-answer" && isAuditTool(o) && typeof o.skipped === "boolean";
+}
+
+/** The audit of the thread's last open question about `tool`, from the `crashtest_pending` auth attribute. */
+export function answerTarget(attributes: Record<string, unknown> | undefined | null, tool: string): { auditId: string } | { error: string } {
+  const pending = attributes?.crashtest_pending;
+  const entries = typeof pending === "string" && pending !== "" ? pending.split(",") : [];
+  for (const entry of entries.reverse()) {
+    const colon = entry.indexOf(":");
+    const auditId = entry.slice(0, colon);
+    if (colon > 0 && entry.slice(colon + 1) === tool && AUDIT_ID.test(auditId)) return { auditId };
+  }
+  return { error: `there is no open question about ${tool} in this thread` };
 }

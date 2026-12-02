@@ -1,18 +1,22 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { jobState, readReport, startReportJob, stopLab } from "../lib/lab-steps.ts";
+import { boardReportError, jobState, readReport, startReportJob, stopLab } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
   description:
     "Build the audit's report from the lanes that ran, after the last run_lane. Returns the report in Markdown, the " +
-    "agent rating, the coverage against the planned tools (copy `coverage` as returned) and the tools rated below 4 " +
-    "stars, then stops the lab (its files stay for a fix).",
+    "agent rating, the coverage against the planned tools (copy `coverage` as returned), the tools rated below 4 " +
+    "stars, the total `runs`, the `failedLanes` with their errors, and the lab's `eve` version and `commit`, then stops the lab (its files stay for a fix).",
   inputSchema: z.object({
     auditId: z.string().describe("The auditId plan_audit returned."),
   }),
-  async execute({ auditId }) {
+  async execute({ auditId }, ctx) {
     "use workflow";
+    // Refused before anything starts: the lab keeps running for the lanes.
+    const current = ctx.session.auth.current;
+    const held = await boardReportError(auditId, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} });
+    if (held !== null) return { error: held };
     const fail = async (error: string) => {
       await stopLab(auditId);
       return { error };

@@ -7,7 +7,7 @@ export default defineWorkflowTool({
   description:
     "Start a Crashtest audit: create its lab (a sandbox with a clone of the repository, sealed from the network before " +
     "any test runs) and plan which tools to crash-test. Call it once per audit, before run_lane. Returns the auditId " +
-    "the other tools need.",
+    "the other tools need, and `lanes`: \"serial\" (call run_lane per tool) or \"board\" (call start_lanes once).",
   inputSchema: z.object({
     repository: z.string().optional().describe("owner/repo. On GitHub leave it out: the thread's repository is audited."),
     ref: z.string().optional().describe("A branch, tag or commit to audit, outside GitHub only. Default: the default branch."),
@@ -50,7 +50,8 @@ export default defineWorkflowTool({
     if (plan.state === "failed") return fail(`crashtest plan failed: ${plan.error}`);
     if (plan.state !== "done") return fail("crashtest plan did not finish in 10 minutes");
 
-    const result = await finishPlan(auditId, input.tools);
+    const current = ctx.session.auth.current;
+    const result = await finishPlan(auditId, input.tools, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} });
     if (!result.ok) return fail(result.error);
     const { ok: _ok, ...output } = result;
     return output;

@@ -18,6 +18,7 @@ Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new i
 | `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a short summary. |
 | `@eve-crashtest fix [tools…]` | After an audit: prepares a fix for the tools rated below 4 stars (at most 3) and asks to open a pull request. |
 | `@eve-crashtest approve` / `deny` | Answers the pull-request request. Only the person who asked for the fix can answer it. |
+| `@eve-crashtest answer <tool> <text>` / `skip <tool>` | Board lanes only: answers the question a lane asked in the thread (see [Board lanes](#board-lanes)), or leaves that lane not evaluated. |
 
 Results describe the lab run only: the agent states them as `In lab: <runs> runs, eve <version>, commit <sha>`,
 and replies in the language of the comment. Its rating line counts the evaluated tools against every tool the plan
@@ -51,9 +52,11 @@ credentials. Each audit gets its own [Vercel Sandbox](https://vercel.com/docs/ve
    `codeload.github.com` and `objects.githubusercontent.com`.
 3. It is sealed with a `deny-all` network policy before every `crashtest` command, including after it was stopped
    and resumed.
-4. Lanes run one after the other. The workflow tools start each job in the background and poll its exit file with
-   durable sleeps, so no function waits on a lane. Inside the lab a job starts at most once and holds a lock, so two
-   jobs never run at the same time; a job that a lab restart killed is reported as failed instead of waited on.
+4. The workflow tools start each job in the background and poll its exit file with durable sleeps, so no function
+   waits on a lane. Inside the lab a job starts at most once. Setup, plan, report and fix hold the lab's lock alone;
+   lanes share it and each takes one of `CRASHTEST_LANE_SLOTS` slots, so lanes of different tools run side by side,
+   each in a copy of the app of its own, and never beside a setup, report or fix. A job that a lab restart killed is
+   reported as failed instead of waited on.
 5. After the report, and after any failure, the lab is stopped, keeping its files for a fix; a fix runs
    `crashtest fix --apply` in the same lab and re-runs the lanes on the patched copy.
 6. The agent does not find its way around the lab through files there: the clone's directory comes from a sandbox
@@ -78,12 +81,52 @@ installation token, only when the audited commit is on the default branch, and o
 `crashtest/fix-<auditId>`, and the report comment, the pull request and its link comment carry markers that are
 looked for, in the bot's own comments only, before anything is written again.
 
+## Board lanes
+
+By default the coordinator runs the lanes itself, one `run_lane` call after another. With `CRASHTEST_LANES=board`,
+an audit asked for in a GitHub thread fans its lanes out on the team's Vercel Board instead, through
+[`@eve/board`](https://www.npmjs.com/package/@eve/board) as the `crashtest` profile; the code decides the mode, never
+the model.
+
+1. `plan_audit` returns `lanes: "board"`, and `start_lanes` writes one task per planned tool to the channel
+   `crashtest/lanes/<auditId>`, plus a report task that needs every lane task. The write is idempotent per audit; a
+   plan longer than one board write holds (six lanes and the report) goes in parts.
+2. A board watch wakes one worker session per task. Each worker runs its tool's lane (`run_lane`) and completes the
+   task with the result; the lanes run side by side in the audit's lab.
+3. When every lane task is done, the board releases the report task; its worker hands off to the GitHub thread, where
+   the coordinator builds the report and replies as usual.
+
+Task briefs end in a fenced `ct` block that the tools parse field by field. The worker tools (`lane_context`,
+`retry_lane`, `notify_question`, `hand_off_report`) answer only the board session of the task they act on, never a
+GitHub thread; the board tools a thread uses (`start_lanes`, `relay_question`, `answer_lane`) check that the audit's
+repository is the thread's; and a report asked for in a thread before every lane is done is refused, so the lab keeps
+running for the lanes. GitHub sessions get none of the board's read or write tools: only the task tools (offered
+while a session holds a task) and the watch tools, which only the GitHub logins in `CRASHTEST_BOARD_ADMINS` may use. An admin creates the watch once, from any thread:
+
+```
+@eve-crashtest create a board watch on channel `crashtest/lanes/` that claims tasks from `crashtest/lanes/`, with the instructions: "You hold a Crashtest task. Load the lane-worker skill and follow it."
+```
+
+The bot asks to approve the watch in the thread. `@eve-crashtest remove the board watch <id>` removes it the same way.
+The project needs no board grant beyond the team's default for projects (`read`, `post`, `react`, `label`, `sync`).
+
+**A lane that needs a person.** When a lane's baseline fails (the tool cannot run once without a crash, say because it
+needs a value its code does not reveal), the worker reads the tool's file and the repository's config and retries the
+lane once with a config of its own. A retry may change `scenarios`, `env`, `fixtures` and `auth`, never the keys that
+change a rating. If the baseline still fails, the worker blocks its task with one question, which is posted in the
+thread with mentions, issue references, links and markers removed. `@eve-crashtest answer <tool> <text>` passes the
+answer to the lane, which runs once more with it; `@eve-crashtest skip <tool>` leaves the lane not evaluated. A lane
+gets at most two retries and asks one question at most: a task a person answered is never blocked again. [`examples/needs-input`](../../examples/needs-input) is such a tool.
+
 ## Environment
 
 | Variable | Meaning |
 | --- | --- |
 | `CRASHTEST_ALLOWED_OWNERS` | Comma-separated repository owners whose repositories may be audited. Empty or unset allows nobody. |
 | `CRASHTEST_ENGINE_REF` | The full commit SHA of this repository whose engine the lab clones. Falls back to `VERCEL_GIT_COMMIT_SHA`; the commit must be pushed. |
+| `CRASHTEST_LANES` | `board` fans the lanes of a GitHub audit out on the Vercel Board. Anything else, or unset, runs them one after another. |
+| `CRASHTEST_BOARD_ADMINS` | Comma-separated GitHub logins that may create, list and remove board watches. Empty or unset allows nobody. |
+| `CRASHTEST_LANE_SLOTS` | How many lanes run at the same time in one lab, 1 to 4. Default 4. |
 
 The models go through Vercel AI Gateway with the deployment's OIDC token; the lab sandboxes use the same token.
 
@@ -110,12 +153,15 @@ Local runs use `eve dev`; outside GitHub the request names the repository: `audi
 - The root agent (`anthropic/claude-haiku-5.5`) stops a session at US$0.50 or 40,000 output tokens per window, and
   the `fixer` (`anthropic/claude-sonnet-5.5`) at US$0.50.
 - At most 8 tools per audit and 3 per fix request.
-- A lab sandbox has 2 vCPUs and a 45-minute session.
+- A lab sandbox has 4 vCPUs and a 45-minute session.
+- At most `CRASHTEST_LANE_SLOTS` lanes (1 to 4, default 4) run at the same time in one lab; setup, plan, report and fix
+  run alone.
 
 ## Limits
 
 - Public repositories only: the lab clones without credentials.
-- Lanes run in sequence, in one lab per audit.
+- One lab per audit. A lane that fails leaves the lab running for the other lanes; the lab stops after the report, or
+  at its timeout.
 - One audit per comment; a new audit in the same thread starts a new lab.
 - The fix pull request holds the patch only (not the report, the badge or a CI workflow).
 - Labs are stopped, not deleted, after an audit, so their files stay for a fix; nothing deletes them yet.

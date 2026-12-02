@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { discover, SKIP_EXCLUDED, SKIP_NOT_LISTED } from "../../src/discover.ts";
+import { discover, discoverRunDir, SKIP_EXCLUDED, SKIP_NOT_LISTED } from "../../src/discover.ts";
 import { EngineError } from "../../src/errors.ts";
 import type { Lab } from "../../src/lab.ts";
 
@@ -172,4 +172,12 @@ test("eve info runs with the config's env", async (t) => {
   const discovery = await discover(lab, { env: { SLACK_CONNECTOR: "slack/crashtest" } });
   assert.deepEqual(discovery.tools.map((tool) => tool.name), ["naive", "readonly"]);
   await assert.rejects(discover(lab, {}), (err: unknown) => err instanceof EngineError && /SLACK_CONNECTOR is required/.test(err.message));
+});
+
+test("discovery runs in a directory of its own lab, so lanes of two tools can discover at once", () => {
+  const outDir = join("/app", ".crashtest");
+  const lab = (labDir: string): Lab => ({ appDir: "/app", outDir, labDir, eveBin: "eve", eveVersion: "1.5.0" });
+  assert.equal(discoverRunDir(lab(join(outDir, "lab"))), join(outDir, "runs", "_discover"));
+  assert.equal(discoverRunDir(lab(join(outDir, "lab-lane-send_email"))), join(outDir, "runs", "_discover-lab-lane-send_email"));
+  assert.notEqual(discoverRunDir(lab(join(outDir, "lab-lane-a"))), discoverRunDir(lab(join(outDir, "lab-lane-b"))));
 });

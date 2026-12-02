@@ -7,13 +7,16 @@ import {
   ensureLab,
   jobStatus,
   LAB_INSTALL_POLICY,
+  laneSlots,
   LabInputError,
   labSpecOf,
+  laneJobStatus,
   seal,
   setupScript,
   shellQuote,
   startCrashtestJob,
   startJob,
+  startRetryLane,
   validateAppDir,
   validateRef,
   validateRepository,
@@ -266,6 +269,32 @@ test("the job script runs once and holds the lab lock", async () => {
   assert.equal(script[3], "( true ) > .ct/jobs/lane-a.out 2> .ct/jobs/lane-a.err; echo $? > .ct/jobs/lane-a.exit");
 });
 
+test("a lane job shares the lab lock and takes a free slot", async () => {
+  const box = new MemoryBox("ct-x");
+  await startJob(box, "lane-x", "true", { slots: 3 });
+  const text = box.files.get(".ct/jobs/lane-x.sh")!;
+  const script = text.split("\n");
+  assert.equal(script[0], "mkdir .ct/jobs/lane-x.run 2>/dev/null || exit 0");
+  // Lanes run beside each other but never beside setup, plan, report or fix, which hold the lab lock alone.
+  assert.equal(script[1], "exec 9> .ct/lab.lock");
+  assert.equal(script[2], "flock -s 9 || true");
+  assert.ok(!script.includes("flock 9 || true"), "a lane does not take the lab lock alone");
+  assert.match(text, /for i in 1 2 3; do/);
+  assert.ok(text.includes("exec 8> .ct/lane-slot-$i.lock"), "each slot is a lock file of its own");
+  assert.match(text, /flock -n 8 && break 2/);
+  assert.match(text, /sleep 2/);
+  assert.equal(script.at(-2), "( true ) > .ct/jobs/lane-x.out 2> .ct/jobs/lane-x.err; echo $? > .ct/jobs/lane-x.exit");
+});
+
+test("laneSlots reads 1 to 4 and defaults to 4", () => {
+  assert.equal(laneSlots({}), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "2" }), 2);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "9" }), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "0" }), 1);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "x" }), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "2.5" }), 4);
+});
+
 test("a job whose lab restarted before it finished is lost", async () => {
   const box = new MemoryBox("ct-x");
   box.boot = "boot-1";
@@ -278,4 +307,67 @@ test("a job whose lab restarted before it finished is lost", async () => {
 
   box.finish("lane-a", 0, "ok");
   assert.equal((await jobStatus(box, "lane-a")).state, "done", "a finished job is done whatever the boot");
+});
+
+test("a lane's result comes from its latest finished job, never from a retry the engine refused", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureLab(client, spec())) as MemoryBox;
+  box.finish("setup", 0);
+  box.files.set(".ct/jobs/lane-x.started", "\n");
+  box.finish("lane-x", 0, '{"lane":"base"}');
+  assert.deepEqual(await laneJobStatus(box, "x"), { job: "lane-x", status: await jobStatus(box, "lane-x") });
+
+  // The worker's own config was refused by the engine: the first retry exits 1 and prints nothing.
+  await startRetryLane(box, spec(), "x", '{"fixtures":{}}', 2);
+  box.finish("lane-x-r1", 1, "", 'ConfigError: "fixtures" must be an array of fixtures');
+  const afterRefusal = await laneJobStatus(box, "x");
+  assert.equal(afterRefusal.job, "lane-x", "the base lane still holds the result");
+  assert.equal(afterRefusal.status.state, "done");
+
+  // The retry with the person's answer becomes the result once it finished, not while it runs.
+  await startRetryLane(box, spec(), "x", '{"scenarios":{"x":{"input":{"sku":"A"}}}}', 2);
+  assert.equal((await laneJobStatus(box, "x")).job, "lane-x");
+  box.finish("lane-x-r2", 0, '{"lane":"r2"}');
+  assert.deepEqual(await laneJobStatus(box, "x"), { job: "lane-x-r2", status: await jobStatus(box, "lane-x-r2") });
+});
+
+test("a lane without a finished job reports its latest job", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureLab(client, spec())) as MemoryBox;
+  box.finish("setup", 0);
+  assert.deepEqual(await laneJobStatus(box, "x"), { job: "lane-x", status: { state: "absent" } });
+  box.files.set(".ct/jobs/lane-x.started", "\n");
+  assert.equal((await laneJobStatus(box, "x")).status.state, "running");
+  box.finish("lane-x", 1, "", "Error: the lane crashed");
+  const failed = await laneJobStatus(box, "x");
+  assert.equal(failed.job, "lane-x");
+  assert.equal(failed.status.state, "failed");
+});
+
+test("a retry job is sealed and uses its own config", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureLab(client, spec())) as MemoryBox;
+  box.finish("setup", 0);
+
+  assert.deepEqual(await startRetryLane(box, spec(), "x", '{"env":{"A":"1"}}', 2), { job: "lane-x-r1", attempt: 1 });
+  assert.deepEqual(JSON.parse(box.files.get(".ct/config-x-r1.json")!), { env: { A: "1" } });
+  const script = box.files.get(".ct/jobs/lane-x-r1.sh")!;
+  assert.ok(script.includes(`${CRASHTEST} 'lane' '--tool' 'x' '--json' '--config' '.ct/config-x-r1.json' --app`), script);
+  assert.match(script, /flock -s 9/);
+  assert.match(script, /for i in 1 2; do/);
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"']);
+
+  assert.deepEqual(await startRetryLane(box, spec(), "x", "{}", 2), { job: "lane-x-r2", attempt: 2 });
+  // A replayed step, with the same config, gets its own attempt back instead of using another.
+  assert.deepEqual(await startRetryLane(box, spec(), "x", "{ }", 2), { job: "lane-x-r2", attempt: 2 });
+  assert.deepEqual(await startRetryLane(box, spec(), "x", '{"env":{}}', 2), { error: "this lane already used its two retries" });
+  assert.deepEqual(policyBeforeEachCrashtest(box), ['"deny-all"', '"deny-all"']);
+
+  // Text that is not a JSON object starts nothing.
+  for (const bad of ["[1]", "not json", "null", `{"env":"${"y".repeat(20_000)}"}`]) {
+    const result = await startRetryLane(box, spec(), "y", bad, 2);
+    assert.ok("error" in result, bad.slice(0, 20));
+  }
+  assert.equal(box.files.has(".ct/jobs/lane-y-r1.started"), false);
+  assert.equal(box.files.has(".ct/config-y-r1.json"), false);
 });
