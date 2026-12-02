@@ -202,6 +202,16 @@ its lane again, this time on a patched lab copy of the app. The app's files chan
    imports (`.ts` or `.js`); a tool without any gets `.js` when the tsconfig sets `module` to `node16`, `node18`,
    `node20` or `nodenext`, or `moduleResolution` to `node16` or `nodenext` (`.ts` with
    `allowImportingTsExtensions`), and no extension otherwise.
+
+   After the codemod and before the type check and the lane, the repo's own formatter formats the edited tool file
+   (never the helper), so the patch reads like the rest of the repo. The formatter is the first one with a config at
+   the app root: oxfmt (`.oxfmtrc.json`, `.oxfmtrc.jsonc`, `oxfmt.config.*`), then biome (`biome.json`,
+   `biome.jsonc`), then prettier (`.prettierrc*`, `prettier.config.*` or a `prettier` key in `package.json`). It must
+   be installed in the app's `node_modules`, and the original file must already be formatted with it: otherwise the
+   patch would carry formatting changes that are not the fix's, and the file is left as the codemod wrote it. The
+   formatter reads the file on stdin with its app-relative path, so its config and ignore files resolve as in the
+   app; it only formats (no lint fixes). One that is missing, fails, takes more than 30 s or returns text that does
+   not parse leaves the file unformatted; `<tool>.json` records the outcome in each candidate's `format`.
 3. **Choice.** A candidate improves the tool when its rating has more stars than before and no crash cell got a
    worse verdict, from best to worst: `clean`; `phantom-failure` and `lost-effect`; `dup`; `invalid`. Of the
    improving candidates the one with the most stars is chosen, and on a tie the earlier strategy (`upstream-key`
@@ -232,6 +242,13 @@ The runs are those of the chosen candidate's lane. The extra lines appear only f
   is logged once per process. A Redis store that fails still makes the call fail. The lab ran with the file store:
   it removes `UPSTASH_REDIS_REST_TOKEN` with the other credential-looking variables (unless `env` in the
   configuration sets it).
+
+For either strategy, when the app declares a formatter that could not be applied to the patch, a last line says why,
+so whoever applies the patch knows its format check may fail:
+
+```
+Format: agent/tools/send_message.ts is not formatted with oxfmt, so formatting it would change more than the fix
+```
 
 When no candidate improves the tool, it prints `No candidate improved <tool>; nothing written.` and no patch is
 written. A tool that gets no candidates prints `No fix needed for <tool>: ★★★★★ (5/5) in lab.` or

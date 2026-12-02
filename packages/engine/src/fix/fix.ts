@@ -17,6 +17,7 @@ import type { GitFacts } from "../report/build.ts";
 import { starString } from "../report/format.ts";
 import type { Report, ToolInfo, ToolRating, VerdictKind } from "../types.ts";
 import { applyLedgerGuard, applyUpstreamKey, insideApp, type CodemodFile, type CodemodResult } from "./codemod.ts";
+import type { FormatOutcome } from "./format.ts";
 
 export type Strategy = "upstream-key" | "ledger-guard";
 
@@ -30,6 +31,8 @@ export interface FixCandidate {
   after?: ToolRating;
   /** What the codemod changed, with app-relative posix paths. */
   files?: CodemodResult["files"];
+  /** Whether the repo's formatter formatted the edited tool file, and why not. */
+  format?: FormatOutcome;
   /** The runs and the wall time of the candidate's lane, and the eve version of its lab. */
   runs?: number;
   wallMs?: number;
@@ -157,12 +160,13 @@ async function tryCandidate(strategy: Strategy, o: CandidateOptions): Promise<Fi
       progress?.(`[crashtest] ${tool.name} ${strategy}: not applied, ${reason}`);
       return { strategy, applied: false, reason };
     }
-    const { files } = codemod;
+    const { files, format } = codemod;
     const notRun = (reason: string): FixCandidate => {
       progress?.(`[crashtest] ${tool.name} ${strategy}: ${reason}`);
-      return { strategy, applied: true, reason, files };
+      return { strategy, applied: true, reason, files, format };
     };
     progress?.(`[crashtest] ${tool.name} ${strategy}: applied to ${files.map((file) => file.path).join(", ")} in the lab`);
+    if (format?.reason !== undefined) progress?.(`[crashtest] ${tool.name} ${strategy}: not formatted, ${format.reason}`);
     applyOverlay(lab.labDir);
     let patched: ToolInfo | undefined;
     try {
@@ -174,7 +178,7 @@ async function tryCandidate(strategy: Strategy, o: CandidateOptions): Promise<Fi
     if (patched === undefined) return notRun(`eve info does not list ${tool.name} in the patched lab`);
     const lane = await runLane({ lab, tool: patched, config: o.config, onProgress: progress });
     progress?.(`[crashtest] ${tool.name} ${strategy}: ${ratingText(lane.rating)} in lab, ${lane.runs} runs`);
-    return { strategy, applied: true, files, after: lane.rating, runs: lane.runs, wallMs: lane.wallMs, eveVersion: lab.eveVersion };
+    return { strategy, applied: true, files, format, after: lane.rating, runs: lane.runs, wallMs: lane.wallMs, eveVersion: lab.eveVersion };
   } finally {
     discardLab(lab, progress);
   }
@@ -298,5 +302,7 @@ export function fixSummary(outcome: FixOutcome): string {
       "Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST). Without them, where the file store cannot be written (a read-only deployment such as Vercel Functions), the protection is off and the tool runs as it did before the fix; a warning is logged once per process.",
     );
   }
+  const { format } = chosen;
+  if (format !== undefined && format.formatter !== null && !format.applied) lines.push(`Format: ${format.reason ?? `${format.formatter} was not applied`}`);
   return `${lines.join("\n")}\n`;
 }

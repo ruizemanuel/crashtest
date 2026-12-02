@@ -7,6 +7,7 @@ import { Node, Project, SyntaxKind } from "ts-morph";
 import { applyLedgerGuard, applyUpstreamKey, type CodemodResult } from "../../src/fix/codemod.ts";
 import { templatePath } from "../../src/paths.ts";
 import type { ToolInfo } from "../../src/types.ts";
+import { installFakeFormatter } from "./fake-formatter.ts";
 
 const HELPER = "agent/lib/crashtest-idempotency.generated.ts";
 const HELPER_TEXT = readFileSync(templatePath("idempotency.ts"), "utf8");
@@ -870,6 +871,48 @@ test("an app without tsconfig.json is patched as before", (t) => {
   const typed = appliedText(app, applyLedgerGuard(app, tool("x"), ["orderId"]), "agent/tools/x.ts", TYPED_INPUT);
   assert.ok(typed.includes("return once(opKey(ctx, { orderId: input.orderId }), defaultStore(), async () => {"));
   assert.equal(appliedText(app, applyLedgerGuard(app, tool("notify"), IDENTITY), "agent/tools/notify.ts", NOTIFY), NOTIFY_GUARDED);
+});
+
+// ---------------------------------------------------------------- the repo's formatter
+
+test("ledger-guard formats the tool file and type-checks the formatted text", (t) => {
+  const split = { from: "defaultStore(), async", to: "defaultStore(),\n  async" };
+  const app = tempApp(t, { "oxfmt.config.ts": "export default {};\n", "agent/tools/notify.ts": NOTIFY });
+  installFakeFormatter(app, "oxfmt", { oxfmt: "cli.js" }, [split]);
+
+  const result = applyLedgerGuard(app, tool("notify"), IDENTITY);
+
+  const after = appliedText(app, result, "agent/tools/notify.ts", NOTIFY);
+  assert.equal(after, NOTIFY_GUARDED.replace(split.from, split.to));
+  assert.deepEqual(result.format, { formatter: "oxfmt", applied: true });
+  assert.equal(result.files.find((f) => f.path === HELPER)?.after, HELPER_TEXT, "the helper is not formatted");
+
+  // The type check sees what the formatter wrote: here a call the helper's types refuse.
+  const typed = tempApp(t, { "tsconfig.json": TSCONFIG, "oxfmt.config.ts": "export default {};\n", "agent/tools/notify.ts": NOTIFY });
+  installFakeFormatter(typed, "oxfmt", { oxfmt: "cli.js" }, [{ from: "defaultStore()", to: "defaultStore(1)" }]);
+  const refused = applyLedgerGuard(typed, tool("notify"), IDENTITY);
+  assert.equal(refused.applied, false);
+  assert.match(refused.reason ?? "", /^the edited agent\/tools\/notify\.ts would not type-check: /);
+  assert.equal(read(typed, "agent/tools/notify.ts"), NOTIFY);
+});
+
+test("formatted text that does not parse is dropped for the unformatted edit, with a reason", (t) => {
+  const app = tempApp(t, { "oxfmt.config.ts": "export default {};\n", "agent/tools/notify.ts": NOTIFY });
+  installFakeFormatter(app, "oxfmt", { oxfmt: "cli.js" }, [{ from: "return once(", to: "return once((" }]);
+
+  const result = applyLedgerGuard(app, tool("notify"), IDENTITY);
+
+  assert.equal(appliedText(app, result, "agent/tools/notify.ts", NOTIFY), NOTIFY_GUARDED);
+  assert.deepEqual(result.format, { formatter: "oxfmt", applied: false, reason: "oxfmt returned text that does not parse" });
+});
+
+test("an app without a formatter config gets no format outcome beyond the formatter's absence", (t) => {
+  const app = tempApp(t, { "agent/tools/notify.ts": NOTIFY });
+
+  const result = applyLedgerGuard(app, tool("notify"), IDENTITY);
+
+  assert.equal(appliedText(app, result, "agent/tools/notify.ts", NOTIFY), NOTIFY_GUARDED);
+  assert.deepEqual(result.format, { formatter: null, applied: false });
 });
 
 test("a tool file outside the app is never touched", (t) => {

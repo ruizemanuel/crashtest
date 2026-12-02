@@ -25,6 +25,7 @@ import type {
 import { templatePath } from "../paths.ts";
 import { hostSupportsIdempotency } from "../preload/catalog.ts";
 import type { ToolInfo } from "../types.ts";
+import { formatEdited, type FormatOutcome } from "./format.ts";
 import { newTypeErrors, readModuleSettings } from "./typecheck.ts";
 
 export interface CodemodFile {
@@ -41,6 +42,8 @@ export interface CodemodResult {
   reason?: string;
   /** What was written; empty when the codemod was not applied. */
   files: CodemodFile[];
+  /** Whether the repo's formatter formatted the tool file, when the codemod was applied. */
+  format?: FormatOutcome;
 }
 
 /**
@@ -164,7 +167,15 @@ function applyCodemod(root: string, tool: ToolInfo, edit: (source: Source) => (E
   const createHelper = !existsSync(helper);
   if (createHelper && !insideApp(root, helper)) notApplied(`${helperFile} would be written outside the app`);
 
-  const after = bom + edited;
+  // The repo's formatter formats the tool file (never the helper) before the type check, so the check, the lane and
+  // the patch all see the text that would be committed.
+  const unformatted = bom + edited;
+  let { text: after, ...format }: { text: string } & FormatOutcome = formatEdited(root, path, before, unformatted);
+  if (format.applied && !parses(project, project.createSourceFile(name, after.slice(bom.length), { overwrite: true }))) {
+    after = unformatted;
+    format = { formatter: format.formatter, applied: false, reason: `${format.formatter} returned text that does not parse` };
+  }
+
   const checked = [{ path, text: after }];
   if (createHelper) checked.push({ path: helperFile, text: readFileSync(templatePath("idempotency.ts"), "utf8") });
   const first = typeCheckStep(path, () => newTypeErrors(root, checked))?.[0];
@@ -177,7 +188,7 @@ function applyCodemod(root: string, tool: ToolInfo, edit: (source: Source) => (E
     copyFileSync(templatePath("idempotency.ts"), helper);
     files.push({ path: helperFile, before: null, after: readFileSync(helper, "utf8") });
   }
-  return { applied: true, files };
+  return { applied: true, files, format };
 }
 
 /** Runs a step of the type check of `path`. One that cannot run refuses the patch: it neither passes nor fails the fix. */

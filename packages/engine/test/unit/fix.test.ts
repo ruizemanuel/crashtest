@@ -209,6 +209,23 @@ test("without a chosen candidate nothing is claimed", () => {
   assert.equal(fixSummary(outcome({ before: notEvaluated, candidates: [], chosen: null, patchPath: null })), "No fix attempted for naive: not evaluated (no-effect).\n");
 });
 
+test("fixSummary prints a Format line when the configured formatter was not applied", () => {
+  const reason = "agent/tools/naive.ts is not formatted with oxfmt, so formatting it would change more than the fix";
+  for (const strategy of ["ledger-guard", "upstream-key"] as const) {
+    const chosen = candidate({ strategy, format: { formatter: "oxfmt", applied: false, reason } });
+    const text = fixSummary(outcome({ candidates: [chosen], chosen }));
+    assert.match(text, new RegExp(`^Format: ${reason}\\n$`, "m"), strategy);
+    assert.ok(text.endsWith(`Format: ${reason}\n`), "the Format line comes last");
+  }
+});
+
+test("fixSummary prints no Format line without a formatter config or when the formatter ran", () => {
+  for (const format of [undefined, { formatter: null, applied: false }, { formatter: "biome", applied: true }] as const) {
+    const chosen = candidate({ format });
+    assert.doesNotMatch(fixSummary(outcome({ candidates: [chosen], chosen })), /^Format:/m, JSON.stringify(format));
+  }
+});
+
 test("an empty identity is named as such in the trade-off", () => {
   assert.match(fixSummary(outcome({ identity: [] })), /^Trade-off: a second legitimate call with the same identity \(no fields\) in the same turn is blocked\.$/m);
 });
