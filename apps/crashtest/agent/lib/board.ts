@@ -1,0 +1,185 @@
+// Board mode: the pure parts. An audit on GitHub can fan its lanes out as Vercel Board tasks; a watch wakes one worker
+// session per task, and the report task hands the report back to the GitHub thread. Task briefs are prose for the
+// model plus a fenced `ct` block that the tools read: anyone who can post in the channel can write a task, so a brief
+// is trusted only when the whole block parses, field by field. The board client lives in `board-client.ts`.
+import type { TaskInBatch } from "@vercel/board";
+import { LabInputError, validateRepository, validateTool } from "./lab.ts";
+
+/** The GitHub thread an audit reports to: an issue or a pull request of `owner/repo`. */
+export type GitHubTarget = { owner: string; repo: string; kind: "issue" | "pull_request"; number: number };
+export type LaneBrief = { kind: "lane"; auditId: string; tool: string; github: GitHubTarget };
+export type ReportBrief = { kind: "report"; auditId: string; tools: string[]; github: GitHubTarget };
+export type Brief = LaneBrief | ReportBrief;
+
+const AUDIT_ID = /^a[0-9a-f]{12}$/;
+const FENCE = "```";
+const MAX_TOOLS = 8;
+const RESULT_MAX = 1000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function validRepository(repository: string): boolean {
+  try {
+    validateRepository(repository);
+    return true;
+  } catch (err) {
+    if (err instanceof LabInputError) return false;
+    throw err;
+  }
+}
+
+function validTool(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  try {
+    validateTool(name);
+    return true;
+  } catch (err) {
+    if (err instanceof LabInputError) return false;
+    throw err;
+  }
+}
+
+function positiveInteger(value: unknown): number | null {
+  if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : null;
+  if (typeof value === "string" && /^[1-9]\d{0,9}$/.test(value)) return Number(value);
+  return null;
+}
+
+/** The GitHub thread of a session started by the GitHub channel, from its auth attributes; null otherwise. */
+export function githubTargetOf(attributes: Record<string, unknown> | undefined | null): GitHubTarget | null {
+  if (!isRecord(attributes)) return null;
+  const repository = attributes.repository;
+  if (typeof repository !== "string" || !validRepository(repository)) return null;
+  const [owner, repo] = repository.split("/") as [string, string];
+  const issue = positiveInteger(attributes.issue_number);
+  if (issue !== null) return { owner, repo, kind: "issue", number: issue };
+  const pull = positiveInteger(attributes.pull_request_number);
+  if (pull !== null) return { owner, repo, kind: "pull_request", number: pull };
+  return null;
+}
+
+/** The target `ctx.to(github, …)` takes for a thread. */
+export function toTarget(t: GitHubTarget): { owner: string; repo: string; issueNumber: number } | { owner: string; repo: string; pullRequestNumber: number } {
+  return t.kind === "issue" ? { owner: t.owner, repo: t.repo, issueNumber: t.number } : { owner: t.owner, repo: t.repo, pullRequestNumber: t.number };
+}
+
+function githubOf(value: unknown): GitHubTarget | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["owner", "repo", "kind", "number"])) return null;
+  const { owner, repo, kind, number } = value;
+  if (typeof owner !== "string" || typeof repo !== "string" || !validRepository(`${owner}/${repo}`)) return null;
+  if (kind !== "issue" && kind !== "pull_request") return null;
+  if (typeof number !== "number" || positiveInteger(number) === null) return null;
+  return { owner, repo, kind, number };
+}
+
+export function laneChannel(auditId: string): string {
+  return `crashtest/lanes/${auditId}`;
+}
+
+export function batchId(auditId: string): string {
+  return `ct-audit-${auditId}`;
+}
+
+/** A task's text: one or two sentences for the model, then the `ct` block the tools read. */
+export function briefText(brief: Brief): string {
+  const prose =
+    brief.kind === "lane"
+      ? `Crashtest lane: crash-test the tool \`${brief.tool}\` of audit ${brief.auditId}. Load the lane-worker skill and follow it.`
+      : `Crashtest report for audit ${brief.auditId}: every lane task in ${laneChannel(brief.auditId)} has completed. Load the lane-worker skill and follow it.`;
+  return `${prose}\n\n${FENCE}ct\n${JSON.stringify(brief)}\n${FENCE}`;
+}
+
+/** The brief of a task's text: its last `ct` block, only when every field is one a Crashtest brief has. */
+export function parseBrief(text: string | null | undefined): Brief | null {
+  if (typeof text !== "string") return null;
+  const blocks = [...text.matchAll(/```ct\n([\s\S]*?)\n```/g)];
+  const last = blocks.at(-1);
+  if (last === undefined) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(last[1]!);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || typeof value.auditId !== "string" || !AUDIT_ID.test(value.auditId)) return null;
+  const github = githubOf(value.github);
+  if (github === null) return null;
+  if (value.kind === "lane") {
+    if (!hasOnlyKeys(value, ["kind", "auditId", "tool", "github"]) || !validTool(value.tool)) return null;
+    return { kind: "lane", auditId: value.auditId, tool: value.tool, github };
+  }
+  if (value.kind === "report") {
+    if (!hasOnlyKeys(value, ["kind", "auditId", "tools", "github"])) return null;
+    const tools = value.tools;
+    if (!Array.isArray(tools) || tools.length === 0 || tools.length > MAX_TOOLS || !tools.every(validTool)) return null;
+    if (new Set(tools).size !== tools.length) return null;
+    return { kind: "report", auditId: value.auditId, tools: [...tools], github };
+  }
+  return null;
+}
+
+/** The board write of an audit: one lane task per tool, then a report task that needs every lane. */
+export function lanePlan(auditId: string, tools: string[], github: GitHubTarget): TaskInBatch[] {
+  const key = (tool: string) => `lane-${tool}`;
+  return [
+    ...tools.map((tool) => ({ key: key(tool), text: briefText({ kind: "lane", auditId, tool, github }), labels: { role: "lane", tool } })),
+    { key: "report", text: briefText({ kind: "report", auditId, tools, github }), labels: { role: "report" }, needs: tools.map((tool) => ({ key: key(tool) })) },
+  ];
+}
+
+/** A lane task's result: compact JSON of at most 1,000 characters, the board's limit; an error is cut to fit. */
+export function laneTaskResult(r: { tool: string; stars: number | null; na: string | null; runs: number } | { tool: string; error: string }): string {
+  const text = JSON.stringify(r);
+  if (text.length <= RESULT_MAX || !("error" in r)) return text;
+  let keep = r.error.length;
+  let cut = text;
+  while (cut.length > RESULT_MAX && keep > 0) {
+    keep = Math.max(0, keep - Math.max(1, cut.length - RESULT_MAX));
+    cut = JSON.stringify({ tool: r.tool, error: `${r.error.slice(0, keep)}…` });
+  }
+  return cut;
+}
+
+type AuthLike = { authenticator?: string; attributes?: Record<string, unknown> } | null | undefined;
+
+/** `board` only when `CRASHTEST_LANES=board` and the session is a GitHub thread: the report goes back there by hand-off. */
+export function lanesMode(env: Record<string, string | undefined>, auth: AuthLike): "board" | "serial" {
+  if (env.CRASHTEST_LANES !== "board") return "serial";
+  if (auth?.authenticator !== "github-webhook") return "serial";
+  return githubTargetOf(auth.attributes) === null ? "serial" : "board";
+}
+
+/** The GitHub logins that may manage board watches: `CRASHTEST_BOARD_ADMINS`, comma-separated, any case. */
+export function boardAdmins(env: Record<string, string | undefined>): string[] {
+  return (env.CRASHTEST_BOARD_ADMINS ?? "").split(",").map((login) => login.trim().toLowerCase()).filter((login) => login !== "");
+}
+
+/** Watches are managed only from GitHub, by an admin; board sessions and everyone else are refused. */
+export function mayManageWatches(auth: AuthLike, admins: string[]): boolean {
+  if (auth?.authenticator !== "github-webhook") return false;
+  const login = auth.attributes?.user_login;
+  return typeof login === "string" && login !== "" && admins.includes(login.toLowerCase());
+}
+
+/** The idempotency key of a hand-off: the same for every retry and resume of the same audit, kind and tool. */
+export function handOffKey(kind: "report" | "question", auditId: string, tool?: string): string {
+  return `crashtest:${kind}:${auditId}${tool === undefined ? "" : `:${tool}`}`;
+}
+
+/** The caller a hand-off brings to the GitHub thread: Crashtest's board service, with the thread's own attributes. */
+export function handOffAuth(target: GitHubTarget, auditId: string) {
+  const number = target.kind === "issue" ? { issue_number: String(target.number) } : { pull_request_number: String(target.number) };
+  return {
+    authenticator: "crashtest-board",
+    principalType: "service" as const,
+    principalId: "crashtest:board",
+    attributes: { repository: `${target.owner}/${target.repo}`, ...number, crashtest_audit_id: auditId },
+  };
+}

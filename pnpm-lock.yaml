@@ -177,6 +177,12 @@ importers:
 
   apps/crashtest:
     dependencies:
+      '@eve/board':
+        specifier: 0.2.0
+        version: 0.2.0(@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7))))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))
+      '@vercel/board':
+        specifier: 0.56.1
+        version: 0.56.1(@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7))))
       '@vercel/connect':
         specifier: 2.9.6
         version: 2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))
@@ -269,6 +275,12 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@eve/board@0.2.0':
+    resolution: {integrity: sha512-G0i446gtB1ZNmQT88X15+fgqjsiI2arAKk484m3wrs2jEyT5VPiDtzYS4GD/YvDoyIoLHBWNvlddQnymEdPFUw==}
+    engines: {node: '>=24'}
+    peerDependencies:
+      eve: '>=1.5.0'
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -532,6 +544,28 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@vercel/board@0.56.1':
+    resolution: {integrity: sha512-fevWChw7CaZ0hIEMh8g8L8cHudzw/vqO9IfWWUxZCjzgAQ0hMxR1pv+QnM2FIMZLiO9WXJR+UD1onw0xOA/pSg==}
+    engines: {node: '>=22.18'}
+    hasBin: true
+    peerDependencies:
+      '@chat-adapter/github': ^4.41.1
+      '@chat-adapter/linear': ^4.41.1
+      '@chat-adapter/slack': ^4.41.1
+      '@vercel/connect': ^2.3.4
+      chat: ^4.41.1
+    peerDependenciesMeta:
+      '@chat-adapter/github':
+        optional: true
+      '@chat-adapter/linear':
+        optional: true
+      '@chat-adapter/slack':
+        optional: true
+      '@vercel/connect':
+        optional: true
+      chat:
+        optional: true
+
   '@vercel/cli-config@0.3.1':
     resolution: {integrity: sha512-sISbygqlFXYb8qfPu/+2Cf/A8IjrlAuZePdag3EDQr2PRA455s7UZtl9Ro674CWsB/saBRmz3jEkw0YsQs8OoQ==}
 
@@ -586,6 +620,10 @@ packages:
 
   '@vercel/oidc@3.2.0':
     resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
+    engines: {node: '>= 20'}
+
+  '@vercel/oidc@3.8.10':
+    resolution: {integrity: sha512-sPw1kIfQEA6/2dB+zlAJHnhhNBRJ8t/t4HfFvKO+g0EPBA7NbCKyGovuhgAV6Mnl865ka7HqCEguIy596czdAw==}
     engines: {node: '>= 20'}
 
   '@vercel/oidc@4.0.0':
@@ -782,6 +820,9 @@ packages:
   jose@5.10.0:
     resolution: {integrity: sha512-s+3Al/p9g32Iq+oqXxkW//7jk2Vig6FF1CFqzVXoTUXt2qz89YWbL+OwS17NFYEvxC35n0FKeGO2LGYSxeM2Gg==}
 
+  jose@6.2.19:
+    resolution: {integrity: sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==}
+
   jose@6.2.3:
     resolution: {integrity: sha512-YYVDInQKFJfR/xa3ojUTl8c2KoTwiL1R5Wg9YCydwH0x0B9grbzlg5HC7mMjCtUJjbQ/YnGEZIhI5tCgfTb4Hw==}
 
@@ -968,6 +1009,18 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
+  '@eve/board@0.2.0(@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7))))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))':
+    dependencies:
+      '@vercel/board': 0.56.1(@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7))))
+      eve: 1.5.0(ai@7.0.182(zod@4.6.7))
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@chat-adapter/github'
+      - '@chat-adapter/linear'
+      - '@chat-adapter/slack'
+      - '@vercel/connect'
+      - chat
+
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
   '@mswjs/interceptors@0.45.13':
@@ -1129,6 +1182,14 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
+  '@vercel/board@0.56.1(@vercel/connect@2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7))))':
+    dependencies:
+      '@vercel/oidc': 3.8.10
+      jose: 6.2.19
+      zod: 4.6.7
+    optionalDependencies:
+      '@vercel/connect': 2.9.6(ai@7.0.182(zod@4.6.7))(eve@1.5.0(ai@7.0.182(zod@4.6.7)))
+
   '@vercel/cli-config@0.3.1':
     dependencies:
       xdg-app-paths: 5.1.0
@@ -1172,6 +1233,12 @@ snapshots:
       jose: 5.10.0
 
   '@vercel/oidc@3.2.0': {}
+
+  '@vercel/oidc@3.8.10':
+    dependencies:
+      '@vercel/cli-config': 0.3.1
+      '@vercel/cli-exec': 1.0.1
+      jose: 5.10.0
 
   '@vercel/oidc@4.0.0':
     dependencies:
@@ -1310,6 +1377,8 @@ snapshots:
   isexe@2.0.0: {}
 
   jose@5.10.0: {}
+
+  jose@6.2.19: {}
 
   jose@6.2.3: {}
 
