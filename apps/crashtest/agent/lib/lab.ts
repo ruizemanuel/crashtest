@@ -196,16 +196,48 @@ async function bootId(box: LabBox): Promise<string> {
 }
 
 /**
+ * How a job waits for the lab: `"lab"` holds the lab lock alone (setup, plan, report, fix); `{ slots }` shares it with
+ * the other lanes and takes one of `slots` lane slots, so up to that many lanes run at the same time.
+ */
+export type JobLock = "lab" | { slots: number };
+
+/** The number of lanes that may run at once in one lab: `CRASHTEST_LANE_SLOTS`, 1 to 4; unset or not an integer is 4. */
+export function laneSlots(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.CRASHTEST_LANE_SLOTS?.trim() ?? "";
+  if (!/^\d+$/.test(raw)) return 4;
+  return Math.min(4, Math.max(1, Number(raw)));
+}
+
+/** The lines that make a job wait for its turn in the lab (see `JobLock`). */
+function lockLines(lock: JobLock): string[] {
+  if (lock === "lab") return ["exec 9> .ct/lab.lock", "flock 9 || true"];
+  const slots = Array.from({ length: Math.max(1, Math.floor(lock.slots)) }, (_, i) => i + 1).join(" ");
+  return [
+    "exec 9> .ct/lab.lock",
+    "flock -s 9 || true",
+    // Without flock the lanes run unbounded rather than wait forever.
+    "if command -v flock >/dev/null; then",
+    "  while :; do",
+    `    for i in ${slots}; do`,
+    "      exec 8> .ct/lane-slot-$i.lock",
+    "      flock -n 8 && break 2",
+    "    done",
+    "    sleep 2",
+    "  done",
+    "fi",
+  ];
+}
+
+/**
  * Starts `command` in the background unless the job was started before; its output and exit code land in files. The
  * started marker holds the boot id, so a job that a lab restart killed reads as lost. In the script, `mkdir` lets only
- * one process run the job, and the lab lock runs the jobs of one lab one at a time, whatever the callers do.
+ * one process run the job, and the lock lines (see `JobLock`) decide what runs beside it, whatever the callers do.
  */
-export async function startJob(box: LabBox, job: string, command: string): Promise<void> {
+export async function startJob(box: LabBox, job: string, command: string, lock: JobLock = "lab"): Promise<void> {
   if ((await box.readText(jobPath(job, "started"))) !== null) return;
   const script = [
     `mkdir ${jobPath(job, "run")} 2>/dev/null || exit 0`,
-    "exec 9> .ct/lab.lock",
-    "flock 9 || true",
+    ...lockLines(lock),
     `( ${command} ) > ${jobPath(job, "out")} 2> ${jobPath(job, "err")}; echo $? > ${jobPath(job, "exit")}`,
     "",
   ].join("\n");
@@ -250,9 +282,9 @@ export async function seal(box: LabBox): Promise<void> {
  * The only way to start a `crashtest` command: after setup is done, and after sealing the lab again every time, so a
  * resumed lab whose policy was reset never runs target code with network.
  */
-export async function startCrashtestJob(box: LabBox, spec: LabSpec, job: string, args: string[]): Promise<void> {
+export async function startCrashtestJob(box: LabBox, spec: LabSpec, job: string, args: string[], lock: JobLock = "lab"): Promise<void> {
   const setup = await jobStatus(box, "setup");
   if (setup.state !== "done") throw new Error(`the lab ${box.name} is not set up: the setup job is ${setup.state}`);
   await seal(box);
-  await startJob(box, job, crashtestCommand(spec, args));
+  await startJob(box, job, crashtestCommand(spec, args), lock);
 }

@@ -108,7 +108,7 @@ export async function startLaneJob(auditId: string, tool: string): Promise<{ ok:
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
-  const { LabInputError, startCrashtestJob, validateTool } = await import("./lab.ts");
+  const { LabInputError, laneSlots, startCrashtestJob, validateTool } = await import("./lab.ts");
   try {
     validateTool(tool);
   } catch (err) {
@@ -118,7 +118,7 @@ export async function startLaneJob(auditId: string, tool: string): Promise<{ ok:
   const plan = await savedPlan(lab.box);
   if (plan === null) return { ok: false, error: `audit ${auditId} has no plan yet: run plan_audit first` };
   if (!plan.tools.includes(tool)) return { ok: false, error: `${tool} is not in this audit's plan; the planned tools are ${plan.tools.join(", ")}` };
-  await startCrashtestJob(lab.box, lab.spec, `lane-${tool}`, ["lane", "--tool", tool, "--json"]);
+  await startCrashtestJob(lab.box, lab.spec, `lane-${tool}`, ["lane", "--tool", tool, "--json"], { slots: laneSlots() });
   return { ok: true };
 }
 

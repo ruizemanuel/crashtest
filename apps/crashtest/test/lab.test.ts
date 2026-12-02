@@ -7,6 +7,7 @@ import {
   ensureLab,
   jobStatus,
   LAB_INSTALL_POLICY,
+  laneSlots,
   LabInputError,
   labSpecOf,
   seal,
@@ -264,6 +265,32 @@ test("the job script runs once and holds the lab lock", async () => {
   assert.equal(script[1], "exec 9> .ct/lab.lock");
   assert.equal(script[2], "flock 9 || true");
   assert.equal(script[3], "( true ) > .ct/jobs/lane-a.out 2> .ct/jobs/lane-a.err; echo $? > .ct/jobs/lane-a.exit");
+});
+
+test("a lane job shares the lab lock and takes a free slot", async () => {
+  const box = new MemoryBox("ct-x");
+  await startJob(box, "lane-x", "true", { slots: 3 });
+  const text = box.files.get(".ct/jobs/lane-x.sh")!;
+  const script = text.split("\n");
+  assert.equal(script[0], "mkdir .ct/jobs/lane-x.run 2>/dev/null || exit 0");
+  // Lanes run beside each other but never beside setup, plan, report or fix, which hold the lab lock alone.
+  assert.equal(script[1], "exec 9> .ct/lab.lock");
+  assert.equal(script[2], "flock -s 9 || true");
+  assert.ok(!script.includes("flock 9 || true"), "a lane does not take the lab lock alone");
+  assert.match(text, /for i in 1 2 3; do/);
+  assert.ok(text.includes("exec 8> .ct/lane-slot-$i.lock"), "each slot is a lock file of its own");
+  assert.match(text, /flock -n 8 && break 2/);
+  assert.match(text, /sleep 2/);
+  assert.equal(script.at(-2), "( true ) > .ct/jobs/lane-x.out 2> .ct/jobs/lane-x.err; echo $? > .ct/jobs/lane-x.exit");
+});
+
+test("laneSlots reads 1 to 4 and defaults to 4", () => {
+  assert.equal(laneSlots({}), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "2" }), 2);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "9" }), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "0" }), 1);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "x" }), 4);
+  assert.equal(laneSlots({ CRASHTEST_LANE_SLOTS: "2.5" }), 4);
 });
 
 test("a job whose lab restarted before it finished is lost", async () => {

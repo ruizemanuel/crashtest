@@ -42,7 +42,7 @@ export function sandboxCreateParams(spec: LabCreate) {
     name: spec.name,
     source: { type: "git" as const, url: spec.gitUrl, depth: 1, ...(spec.revision === null ? {} : { revision: spec.revision }) },
     image: LAB_IMAGE,
-    resources: { vcpus: 2 },
+    resources: { vcpus: 4 },
     timeout: LAB_TIMEOUT_MS,
     persistent: true,
     networkPolicy: spec.networkPolicy,

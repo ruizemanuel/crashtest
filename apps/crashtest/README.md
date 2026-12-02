@@ -110,12 +110,15 @@ Local runs use `eve dev`; outside GitHub the request names the repository: `audi
 - The root agent (`anthropic/claude-haiku-5.5`) stops a session at US$0.50 or 40,000 output tokens per window, and
   the `fixer` (`anthropic/claude-sonnet-5.5`) at US$0.50.
 - At most 8 tools per audit and 3 per fix request.
-- A lab sandbox has 2 vCPUs and a 45-minute session.
+- A lab sandbox has 4 vCPUs and a 45-minute session.
+- At most `CRASHTEST_LANE_SLOTS` lanes (1 to 4, default 4) run at the same time in one lab; setup, plan, report and fix
+  run alone.
 
 ## Limits
 
 - Public repositories only: the lab clones without credentials.
-- Lanes run in sequence, in one lab per audit.
+- One lab per audit. A lane that fails leaves the lab running for the other lanes; the lab stops after the report, or
+  at its timeout.
 - One audit per comment; a new audit in the same thread starts a new lab.
 - The fix pull request holds the patch only (not the report, the badge or a CI workflow).
 - Labs are stopped, not deleted, after an audit, so their files stay for a fix; nothing deletes them yet.
