@@ -1,0 +1,110 @@
+name: Crashtest
+
+# Crashtest in any repository's CI: crash-tests the tools of the eve app at `app` and fails the job when the agent
+# rating is below `min-stars` (or when it was not evaluated). Call it from a job:
+#
+#   jobs:
+#     crashtest:
+#       uses: ruizemanuel/crashtest/.github/workflows/crashtest.yml@main
+#       with:
+#         app: examples/acme-support
+#         min-stars: 4
+#
+# The ratings describe the lab run on the runner, not production. Inputs reach the shell only through `env:`.
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: The eve app's directory, relative to the repository root.
+        type: string
+        default: .
+      min-stars:
+        description: The lowest agent rating that passes, from 1 to 5.
+        type: number
+        default: 4
+      tools:
+        description: Comma-separated tool names to crash-test; empty for every authored tool.
+        type: string
+        default: ""
+      engine-ref:
+        description: The branch, tag or commit of ruizemanuel/crashtest whose engine runs.
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  crashtest:
+    name: crashtest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # The caller's package manager is not installed yet: corepack brings it in the next steps.
+          package-manager-cache: false
+      - run: corepack enable
+
+      # The app's dependencies, by the lockfile at the repository root: the engine runs the app's own eve.
+      - name: Install the repository
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f yarn.lock ]; then
+            if [ -f .yarnrc.yml ]; then yarn install --immutable; else yarn install --frozen-lockfile; fi
+          elif [ -f bun.lock ] || [ -f bun.lockb ]; then
+            npx --yes bun install --frozen-lockfile
+          else
+            echo "no lockfile at the repository root" >&2
+            exit 3
+          fi
+
+      - name: Fetch the Crashtest engine
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+        run: |
+          engine="$RUNNER_TEMP/crashtest-engine"
+          rm -rf "$engine"
+          mkdir -p "$engine"
+          cd "$engine"
+          git init -q
+          git fetch --depth 1 https://github.com/ruizemanuel/crashtest.git "$ENGINE_REF"
+          git checkout -q --detach FETCH_HEAD
+          pnpm install --frozen-lockfile --prod --filter eve-crashtest
+
+      - name: Crash-test the app
+        env:
+          APP: ${{ inputs.app }}
+          MIN: ${{ inputs.min-stars }}
+          TOOLS: ${{ inputs.tools }}
+        run: node "$RUNNER_TEMP/crashtest-engine/packages/engine/src/cli.ts" run --app "$APP" --min-stars "$MIN" ${TOOLS:+--tools "$TOOLS"}
+
+      - name: Add the report to the job summary
+        if: always()
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          if [ -f "$APP/.crashtest/report.md" ]; then
+            cat "$APP/.crashtest/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the report and the runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: crashtest
+          path: ${{ inputs.app }}/.crashtest/
+          # The output directory is hidden, which upload-artifact skips by default.
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

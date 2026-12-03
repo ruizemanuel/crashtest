@@ -115,3 +115,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+
+  # The reusable workflow as a caller runs it, with the engine of this commit: the zoo's opkey_guard, which rates 5
+  # stars, must pass `min-stars: 4`.
+  crashtest-workflow:
+    name: crashtest workflow
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    uses: ./.github/workflows/crashtest.yml
+    with:
+      app: packages/engine/test/fixtures/zoo
+      tools: opkey_guard
+      min-stars: 4
+      engine-ref: ${{ github.event.pull_request.head.sha || github.sha }}

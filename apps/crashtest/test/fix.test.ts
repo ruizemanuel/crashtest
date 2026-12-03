@@ -174,6 +174,7 @@ test("prBody has the marker, one line per tool, the lab line and no @", () => {
     eve: "1.5.0",
     commit: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
     approver: "ruizemanuel",
+    appDir: ".",
   });
   assert.ok(body.startsWith("<!-- crashtest:fix:a0123456789ab -->\n"));
   assert.match(body, /^- `refund_payment`: ★☆☆☆☆ → ★★★★★ with upstream-key$/m);
@@ -181,7 +182,7 @@ test("prBody has the marker, one line per tool, the lab line and no @", () => {
   assert.match(body, /^- Trade-off: a second legitimate call/m);
   assert.match(body, /^In lab: 15 runs, eve 1\.5\.0, commit c89a4ee\.$/m);
   assert.match(body, /^Approved in the thread by ruizemanuel\.$/m);
-  assert.doesNotMatch(body, /@/);
+  assert.doesNotMatch(body, /@(?!main$)/m, "no @ but the workflow ref in the CI snippet");
   assert.doesNotMatch(body, /#\d/);
   assert.doesNotMatch(body, /\b(verified|safe)\b/i);
 });
@@ -337,6 +338,7 @@ test("prBody lists each tool's identity and its source", () => {
     eve: "1.5.0",
     commit: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
     approver: "ruizemanuel",
+    appDir: ".",
   });
   assert.match(body, /^- `refund_payment`: `chargeId`, `amount`, `reason` \(from crashtest\.config\.json\)$/m);
   assert.match(body, /^- `send_email`: `orderId`, `to` \(chosen by the fixer\)$/m);
@@ -390,4 +392,24 @@ test("fixTargets with no tools takes the report's tools below 4 stars, at most 3
   const report = { tools: [1, 5, 2, 3, null, 1].map((stars, i) => ({ tool: `t${i}`, stars })) };
   assert.deepEqual(defaultFixTools(report), ["t0", "t2", "t3"]);
   assert.deepEqual(defaultFixTools({ tools: [{ tool: "a", stars: 5 }, { tool: "b", stars: null }] }), []);
+});
+
+test("prBody carries the CI snippet with the audit's appDir", () => {
+  const body = prBody({
+    auditId: "a0123456789ab",
+    results: [IMPROVED],
+    notes: [],
+    runs: 6,
+    eve: "1.5.0",
+    commit: "c89a4ee1ba660b092f8ae02bfd3577622cfe663e",
+    approver: "ruizemanuel",
+    appDir: "examples/acme-support",
+  });
+  assert.match(body, /^Keep this rating in CI:$/m);
+  assert.match(body, /^```yaml$/m);
+  assert.match(body, /uses: ruizemanuel\/crashtest\/\.github\/workflows\/crashtest\.yml@main/);
+  assert.match(body, /^\s+app: examples\/acme-support$/m);
+  assert.match(body, /^\s+min-stars: 4$/m);
+  assert.ok(body.indexOf("Keep this rating in CI:") < body.indexOf("Approved in the thread by"), "before the approval line");
+  assert.doesNotMatch(body, /@(?!main)/, "no mention outside the workflow ref");
 });

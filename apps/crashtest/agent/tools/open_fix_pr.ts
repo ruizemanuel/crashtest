@@ -60,6 +60,7 @@ export default defineTool({
         eve: improved.find((result) => result.eve !== null)?.eve ?? plan.eve,
         commit: plan.commit,
         approver: approverOf(ctx.approval, ctx.session.auth.current),
+        appDir: lab.spec.appDir,
       }),
       files,
     };

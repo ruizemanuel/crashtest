@@ -13,3 +13,31 @@ ratings of a serial run in less time (539 s instead of 1271 s for 21 tools). Wit
 Vercel Board as a task: workers claim them in parallel, a lane that needs a value only a person knows asks one
 question in the issue, and the report comes back to the thread when every lane is done. The
 [board findings](docs/findings/m4-board.md) have the measurements.
+
+## Crashtest in your CI
+
+Keep a rating from slipping: call the reusable workflow from a job, and the job fails when the agent rating falls
+below `min-stars`.
+
+```yaml
+jobs:
+  crashtest:
+    uses: ruizemanuel/crashtest/.github/workflows/crashtest.yml@main
+    with:
+      app: examples/acme-support
+      min-stars: 4
+```
+
+| Input        | Default | What it is                                                               |
+| ------------ | ------- | ------------------------------------------------------------------------ |
+| `app`        | `.`     | The eve app's directory, relative to the repository root.                |
+| `min-stars`  | `4`     | The lowest agent rating that passes, from 1 to 5.                        |
+| `tools`      | `""`    | Comma-separated tool names to crash-test; empty for every authored tool. |
+| `engine-ref` | `main`  | The branch, tag or commit of this repository whose engine runs.          |
+
+The job installs the repository by the lockfile at its root (pnpm, npm, yarn or bun), fetches the engine and runs
+`crashtest run` on the app. It fails when the agent rating is below `min-stars`, when the agent was not evaluated
+(which counts as below it), or on an engine or config error. The report goes to the job summary, and the
+`.crashtest/` directory (report, badge and each crash run's logs) is uploaded as the `crashtest` artifact for 7 days.
+The ratings describe the lab run on the runner, not production. The fix pull requests that the agent opens carry
+this snippet with the audited app's directory.

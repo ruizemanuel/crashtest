@@ -381,7 +381,12 @@ function stars(value: number | null): string {
  * The PR body: the fix marker, one line per tool, each patched tool's identity fields and their source, the engine's
  * notes, the lab conditions and the approver, with no @.
  */
-export function prBody(o: { auditId: string; results: FixResult[]; notes: string[]; runs: number; eve: string; commit: string; approver: string }): string {
+/** The job that runs Crashtest's reusable workflow on the audited app; the fix PR offers it to keep the rating. */
+function ciSnippet(appDir: string): string[] {
+  return ["```yaml", "jobs:", "  crashtest:", "    uses: ruizemanuel/crashtest/.github/workflows/crashtest.yml@main", "    with:", `      app: ${appDir}`, "      min-stars: 4", "```"];
+}
+
+export function prBody(o: { auditId: string; results: FixResult[]; notes: string[]; runs: number; eve: string; commit: string; approver: string; appDir: string }): string {
   const lines = [
     `<!-- crashtest:fix:${o.auditId} -->`,
     "## Crash-safety fix",
@@ -399,6 +404,10 @@ export function prBody(o: { auditId: string; results: FixResult[]; notes: string
     "",
     `In lab: ${o.runs} runs, eve ${o.eve}, commit ${o.commit.slice(0, 7)}.`,
     "The lab result describes the lab only; review the patch before merging.",
+    "",
+    "Keep this rating in CI:",
+    "",
+    ...ciSnippet(o.appDir),
     "",
     `Approved in the thread by ${o.approver.replaceAll("@", "")}.`,
     "",
