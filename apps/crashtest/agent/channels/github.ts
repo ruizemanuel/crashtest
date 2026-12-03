@@ -4,6 +4,7 @@
 // that say a write already happened are read from the bot's own comments only.
 import { connectGitHubCredentials } from "@vercel/connect/eve";
 import { defaultGitHubAuth, GitHubApiError, githubChannel, type GitHubEventContext, type GitHubHandle, type GitHubInboundContext } from "eve/channels/github";
+import { canaryMarker, isCanaryOutput } from "../lib/canary.ts";
 import { allowedOwners } from "../lib/config.ts";
 import { baseIsOnDefault, isFixPrOutput, prComment, prSteps } from "../lib/fix.ts";
 import {
@@ -139,7 +140,8 @@ export default githubChannel({
   },
   events: {
     // eve has no built-in handler for call.settled, so this replaces nothing. The event carries no tool name:
-    // aggregate_report's, relay_question's, answer_lane's and open_fix_pr's outputs are recognized by their shape.
+    // aggregate_report's, relay_question's, answer_lane's, open_fix_pr's and canary_comment's outputs are recognized by
+    // their shape.
     async "call.settled"(event, ctx) {
       const { outcome, output } = event.data;
       if (outcome !== "completed") return;
@@ -156,6 +158,12 @@ export default githubChannel({
       if (isAnswerOutput(output)) {
         if (hasMarker(await bodiesOf(ctx.channel), answerMarker(output.auditId, output.tool))) return;
         await ctx.channel.thread.post(answerComment(output.auditId, output.tool, output.skipped));
+        return;
+      }
+      // The release canary's comment on the canary issue, once per version (canary_comment checked the thread).
+      if (isCanaryOutput(output)) {
+        if (hasMarker(await bodiesOf(ctx.channel), canaryMarker(output.canary))) return;
+        await ctx.channel.thread.post(output.markdown);
         return;
       }
       if (!isReportOutput(output)) return;

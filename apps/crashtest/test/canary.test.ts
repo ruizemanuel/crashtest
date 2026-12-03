@@ -6,6 +6,8 @@ import {
   CANARY_TOOLS,
   canaryCallerError,
   canaryChanges,
+  canaryCommentError,
+  canaryHandOffAuth,
   canaryComment,
   canaryHandOffMessage,
   canaryIssueOf,
@@ -19,6 +21,7 @@ import {
   isCanaryVersion,
   newCanaryVersions,
   parseCanaryReply,
+  releaseWatchPlan,
   toolSignature,
   type CanaryResult,
   type ToolSignature,
@@ -216,4 +219,44 @@ test("canaryVerdict fails on a wrong eve version or a lane without a result, and
     assert.equal(result.cells, 0);
     assert.match(result.error ?? "", error);
   }
+});
+
+const ISSUE = { owner: "ruizemanuel", repo: "crashtest", kind: "issue" as const, number: 20 };
+
+test("canaryHandOffAuth is Crashtest's board service on the canary issue, naming the version", () => {
+  assert.deepEqual(canaryHandOffAuth(ISSUE, "1.7.0"), {
+    authenticator: "crashtest-board",
+    principalType: "service",
+    principalId: "crashtest:board",
+    attributes: { repository: "ruizemanuel/crashtest", issue_number: "20", crashtest_canary: "1.7.0" },
+  });
+});
+
+test("canaryCommentError refuses every thread but the canary issue", () => {
+  const handed = canaryHandOffAuth(ISSUE, "1.7.0").attributes;
+  assert.equal(canaryCommentError(handed, ISSUE, "1.7.0"), null);
+  assert.equal(canaryCommentError({ ...handed, repository: "RuizEmanuel/Crashtest" }, ISSUE, "1.7.0"), null);
+  const refused: [string, Record<string, unknown> | undefined, typeof ISSUE | null, string][] = [
+    ["another repository", { ...handed, repository: "someone/crashtest" }, ISSUE, "1.7.0"],
+    ["another number", { ...handed, issue_number: "21" }, ISSUE, "1.7.0"],
+    ["a pull request", { repository: "ruizemanuel/crashtest", pull_request_number: "20", crashtest_canary: "1.7.0" }, ISSUE, "1.7.0"],
+    ["no canary issue", handed, null, "1.7.0"],
+    ["a bad version", { ...handed, crashtest_canary: "1.7" }, ISSUE, "1.7"],
+    ["a person's turn on the issue", { repository: "ruizemanuel/crashtest", issue_number: "20" }, ISSUE, "1.7.0"],
+    ["a hand-off of another version", handed, ISSUE, "1.6.0"],
+    ["no attributes", undefined, ISSUE, "1.7.0"],
+  ];
+  for (const [name, attributes, issue, version] of refused) {
+    const error = canaryCommentError(attributes, issue, version);
+    assert.equal(typeof error, "string", name);
+  }
+});
+
+test("releaseWatchPlan sends one message per new version", () => {
+  assert.deepEqual(releaseWatchPlan(["1.5.0", "1.6.0", "1.6.1", "1.7.0"], []), [
+    { version: "1.6.0", text: "eve 1.6.0 published", message: canaryRunMessage("1.6.0"), idempotencyKey: "crashtest:canary-run:1.6.0" },
+    { version: "1.6.1", text: "eve 1.6.1 published", message: canaryRunMessage("1.6.1"), idempotencyKey: "crashtest:canary-run:1.6.1" },
+    { version: "1.7.0", text: "eve 1.7.0 published", message: canaryRunMessage("1.7.0"), idempotencyKey: "crashtest:canary-run:1.7.0" },
+  ]);
+  assert.deepEqual(releaseWatchPlan(["1.6.0", "1.6.1", "1.7.0"], ["1.6.0", "1.6.1", "1.7.0"]), []);
 });

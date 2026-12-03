@@ -2,7 +2,7 @@
 // of its own and compares their recovery with eve 1.5.0, the version Crashtest pins. One board thread per version in
 // `crashtest/releases` is both where the run happens and the record of versions seen; the result is written there by
 // code, and a comment in a public issue mirrors it. Nothing here is written by the model.
-import type { GitHubTarget } from "./board.ts";
+import { githubTargetOf, sameRepository, type GitHubTarget } from "./board.ts";
 import { sanitizeQuestion } from "./github.ts";
 import { LabInputError, validateRepository } from "./lab.ts";
 
@@ -246,6 +246,43 @@ export function canaryIssueOf(env: Record<string, string | undefined>): GitHubTa
     throw err;
   }
   return { owner, repo, kind: "issue", number: Number(number) };
+}
+
+/**
+ * What the schedule sends for each new stable version: a release thread whose root names the version, the message that
+ * runs the canary there, and a key that keeps a repeated run from opening the thread twice.
+ */
+export function releaseWatchPlan(registryVersions: string[], seen: string[]): { version: string; text: string; message: string; idempotencyKey: string }[] {
+  return newCanaryVersions(registryVersions, seen).map((version) => ({
+    version,
+    text: canaryThreadText(version),
+    message: canaryRunMessage(version),
+    idempotencyKey: `crashtest:canary-run:${version}`,
+  }));
+}
+
+/** The caller the canary's hand-off brings to the canary issue: Crashtest's board service, naming the version. */
+export function canaryHandOffAuth(issue: GitHubTarget, version: string) {
+  return {
+    authenticator: "crashtest-board",
+    principalType: "service" as const,
+    principalId: "crashtest:board",
+    attributes: { repository: `${issue.owner}/${issue.repo}`, issue_number: String(issue.number), crashtest_canary: version },
+  };
+}
+
+/**
+ * Why a session may not write the canary comment of `version`, or null: only the hand-off of that version to the
+ * configured canary issue may. A person's turn on the issue carries no `crashtest_canary` attribute.
+ */
+export function canaryCommentError(attributes: Record<string, unknown> | undefined, issue: GitHubTarget | null, version: string): string | null {
+  if (issue === null) return "no canary issue is configured";
+  if (!isCanaryVersion(version)) return `eve version ${JSON.stringify(version)} must be major.minor.patch`;
+  const thread = githubTargetOf(attributes);
+  const same = thread !== null && sameRepository(`${issue.owner}/${issue.repo}`, `${thread.owner}/${thread.repo}`) && thread.kind === issue.kind && thread.number === issue.number;
+  if (!same) return `canary_comment runs only in the canary issue ${issue.owner}/${issue.repo}#${issue.number}`;
+  if (attributes?.crashtest_canary !== version) return `this turn is not the hand-off of the eve ${version} canary`;
+  return null;
 }
 
 /** canary_comment's output, which the GitHub channel posts as the canary issue's comment. */

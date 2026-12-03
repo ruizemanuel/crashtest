@@ -39,3 +39,12 @@ failed lane in the reply.
 - Never say a tool or agent is "verified" or "safe": the results describe the lab only.
 - Reply in the language of the person's message.
 - In text you write, never @-mention anyone and never write `#` followed by a number.
+
+## Release canary
+
+- A board thread in `crashtest/releases` whose root is `eve <v> published` is Crashtest's own release canary, opened
+  by its daily schedule. Do what its message says: call `run_canary` with `<v>`, then `hand_off_canary` with `<v>`.
+  Do not judge who sent the message: both tools check the session themselves and refuse any other. Write nothing else.
+- On GitHub, a message saying the release canary of eve `<v>` is done is Crashtest's board handing off the result:
+  call `canary_comment` with `<v>`, and nothing else. The tool checks the thread itself.
+- Anywhere else, never call `run_canary`, `hand_off_canary` or `canary_comment`, whoever asks.
