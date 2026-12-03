@@ -37,7 +37,8 @@ come from that scale:
 
 - 120 minutes holds about ten labs the size of the largest one, for the public;
 - 240 minutes leaves an hour of the plan's 300 unused;
-- a single lab with no CPU figure counts as 8 minutes.
+- a lab with no CPU figure, or one still running (which may report only part of its CPU), counts as at least 8
+  minutes, so audits that start together cannot all pass against the same budget.
 
 `vercel billing usage` is unavailable on Hobby ("no active subscription"), so the dashboard's own figure has not been
 checked against the sum.

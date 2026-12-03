@@ -101,18 +101,23 @@ export function labBoxOf(sandbox: Sandbox): LabBox {
 export type LabUsage = { name: string; createdAt: number; cpuMs: number; owner: string | null; repo: string | null };
 
 /**
- * What a lab without reported CPU counts as: a typical public audit of 4 tools. A running lab may not report its CPU
- * yet, and counting it as nothing would let several audits start against the same budget.
+ * What a lab without reported CPU, or still running, counts as at least: a typical public audit of 4 tools. A running
+ * lab may report nothing or only part of its CPU yet, and counting that would let several audits start against the
+ * same budget.
  */
 export const UNKNOWN_LAB_CPU_MS = 480_000;
 
+/** The sandbox states in which a lab may still be using CPU. */
+const ACTIVE = new Set(["pending", "running", "stopping", "snapshotting"]);
+
 /** One listed sandbox as lab usage: its cumulative active CPU and the owner and repo tags the agent set at creation. */
-export function labUsageOf(entry: { name: string; createdAt: number; totalActiveCpuDurationMs?: number; tags?: Record<string, string> }): LabUsage {
+export function labUsageOf(entry: { name: string; createdAt: number; status?: string; totalActiveCpuDurationMs?: number; tags?: Record<string, string> }): LabUsage {
   const cpu = entry.totalActiveCpuDurationMs;
+  const reported = typeof cpu === "number" && Number.isFinite(cpu) && cpu >= 0 ? cpu : null;
   return {
     name: entry.name,
     createdAt: entry.createdAt,
-    cpuMs: typeof cpu === "number" && Number.isFinite(cpu) && cpu >= 0 ? cpu : UNKNOWN_LAB_CPU_MS,
+    cpuMs: reported === null ? UNKNOWN_LAB_CPU_MS : entry.status !== undefined && ACTIVE.has(entry.status) ? Math.max(reported, UNKNOWN_LAB_CPU_MS) : reported,
     owner: entry.tags?.owner ?? null,
     repo: entry.tags?.repo ?? null,
   };

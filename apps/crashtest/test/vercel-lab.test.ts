@@ -109,3 +109,11 @@ test("labUsageOf counts a lab without reported CPU as 8 minutes", () => {
   assert.equal(UNKNOWN_LAB_CPU_MS, 480_000);
   assert.deepEqual(usage, { name: "ct-a2", createdAt: 7, cpuMs: 480_000, owner: null, repo: null });
 });
+
+test("labUsageOf counts a lab still running as at least 8 minutes, whatever it reports so far", () => {
+  for (const status of ["pending", "running", "stopping", "snapshotting"] as const) {
+    assert.equal(labUsageOf({ name: "ct-a3", createdAt: 1, status, totalActiveCpuDurationMs: 0 }).cpuMs, 480_000, status);
+  }
+  assert.equal(labUsageOf({ name: "ct-a3", createdAt: 1, status: "running", totalActiveCpuDurationMs: 600_000 }).cpuMs, 600_000, "more than 8 minutes is kept");
+  assert.equal(labUsageOf({ name: "ct-a3", createdAt: 1, status: "stopped", totalActiveCpuDurationMs: 0 }).cpuMs, 0, "a stopped lab counts what it reports");
+});
