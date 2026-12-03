@@ -36,6 +36,10 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter eve-crashtest test
       - run: pnpm --filter crashtest test
+      # Only eve's workflow bundler rejects a Node API that a workflow body reaches; tsc and the tests do not see it.
+      - name: Build the agent
+        working-directory: apps/crashtest
+        run: pnpm exec eve build
       - run: pnpm --filter eve-crashtest test:e2e:smoke
 
   # Whether the change can move an e2e result: the engine, the examples, the dependencies or CI itself. When the base
