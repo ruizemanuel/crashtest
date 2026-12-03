@@ -5,6 +5,7 @@
 // Target code can write any file in the lab, so the lab finds its clone from a tag set at creation, and the audit spec
 // it saved is validated again every time it is read.
 import { createHash } from "node:crypto";
+import { CANARY_APP, canaryLabName, isCanaryVersion } from "./canary.ts";
 
 export interface LabBox {
   readonly name: string;
@@ -350,4 +351,53 @@ export async function startRetryLane(box: LabBox, spec: LabSpec, tool: string, c
     return { job, attempt };
   }
   return { error: "this lane already used its two retries" };
+}
+
+// The release canary's lab: a clone of the engine repository at the pinned commit, whose zoo is moved to another eve
+// version. It holds no target code but the zoo, and it is sealed before every lane all the same.
+
+/** The canary lab's directory of the engine repository's clone. */
+const ENGINE_CLONE_DIR = "crashtest";
+
+/**
+ * The canary lab's setup job: record the commit, install the engine and the zoo by lockfile, move the zoo to `version`
+ * (pnpm's wait for new releases is turned off for that command only: the canary runs on the day of a release), then
+ * record the eve version the zoo got, which the canary checks before trusting any lane.
+ */
+export function canarySetupScript(version: string): string {
+  if (!isCanaryVersion(version)) throw new LabInputError(`eve version ${JSON.stringify(version)} must be major.minor.patch`);
+  return [
+    "set -euo pipefail",
+    "mkdir -p .ct",
+    "git rev-parse HEAD > .ct/commit",
+    "corepack enable 2>/dev/null || sudo corepack enable",
+    "pnpm install --frozen-lockfile --prod --filter eve-crashtest --filter @crashtest/fixture-zoo",
+    `pnpm --filter @crashtest/fixture-zoo add --config.minimum-release-age=0 ${shellQuote(`eve@${version}`)}`,
+    `node -p "require('./${CANARY_APP}/node_modules/eve/package.json').version" > .ct/eve-version`,
+    "",
+  ].join("\n");
+}
+
+/** A canary lane: the engine run from the clone on the zoo, its `LaneResult` JSON on stdout. */
+export function canaryLaneCommand(tool: string): string {
+  return `node packages/engine/src/cli.ts ${["lane", "--tool", validateTool(tool), "--json"].map(shellQuote).join(" ")} --app ${shellQuote(CANARY_APP)}`;
+}
+
+/** The canary lab of `version`: found by name or created from the engine repository at `engineRef`, then set up once. */
+export async function ensureCanaryLab(client: LabClient, o: { version: string; engineRef: string }): Promise<LabBox> {
+  const name = canaryLabName(o.version);
+  if (!ENGINE_REF.test(o.engineRef)) throw new LabInputError(`the engine ref ${JSON.stringify(o.engineRef)} must be a full commit SHA`);
+  const box =
+    (await client.find(name)) ??
+    (await client.create({ name, gitUrl: ENGINE_REPOSITORY, revision: o.engineRef, networkPolicy: LAB_INSTALL_POLICY, cloneDir: ENGINE_CLONE_DIR, tags: {} }));
+  await startJob(box, "setup", canarySetupScript(o.version));
+  return box;
+}
+
+/** Starts a canary lane after setup, sealing the lab first; two lanes share the lab's 4 vCPUs. */
+export async function startCanaryLane(box: LabBox, tool: string): Promise<void> {
+  const setup = await jobStatus(box, "setup");
+  if (setup.state !== "done") throw new Error(`the lab ${box.name} is not set up: the setup job is ${setup.state}`);
+  await seal(box);
+  await startJob(box, `lane-${validateTool(tool)}`, canaryLaneCommand(tool), { slots: 2 });
 }

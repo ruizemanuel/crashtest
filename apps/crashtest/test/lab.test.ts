@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   auditIdOf,
+  canaryLaneCommand,
+  canarySetupScript,
+  ENGINE_REPOSITORY,
+  ensureCanaryLab,
+  startCanaryLane,
   cloneDirOf,
   crashtestCommand,
   ensureLab,
@@ -382,4 +387,46 @@ test("a retry job is sealed and uses its own config", async () => {
 
 test("labTags lowercases the owner and the repository name", () => {
   assert.deepEqual(labTags("Acme/Agent.JS"), { owner: "acme", repo: "agent.js" });
+});
+
+test("canarySetupScript installs the engine and the zoo, bumps eve past the release-age wait, and records the version", () => {
+  const script = canarySetupScript("1.7.0");
+  assert.ok(script.startsWith("set -euo pipefail\nmkdir -p .ct\ngit rev-parse HEAD > .ct/commit\n"));
+  assert.ok(script.includes("pnpm install --frozen-lockfile --prod --filter eve-crashtest --filter @crashtest/fixture-zoo"));
+  assert.match(script, /pnpm --filter @crashtest\/fixture-zoo add --config\.minimum-release-age=0 'eve@1\.7\.0'/);
+  assert.ok(script.includes("> .ct/eve-version"));
+  assert.ok(script.indexOf("add --config") < script.indexOf("> .ct/eve-version"));
+  for (const bad of ["1.7", "latest", "1.7.0; rm -rf /", "1.7.0-rc.1"]) assert.throws(() => canarySetupScript(bad), LabInputError, bad);
+});
+
+test("canaryLaneCommand runs the engine from the clone on the zoo", () => {
+  assert.equal(canaryLaneCommand("naive"), "node packages/engine/src/cli.ts 'lane' '--tool' 'naive' '--json' --app 'packages/engine/test/fixtures/zoo'");
+  assert.throws(() => canaryLaneCommand("bad tool"), LabInputError);
+});
+
+test("ensureCanaryLab creates a cn- lab of the engine repository at the commit and starts its setup once", async () => {
+  const client = new MemoryClient();
+  const box1 = await ensureCanaryLab(client, { version: "1.7.0", engineRef: ENGINE_REF });
+  const box2 = await ensureCanaryLab(client, { version: "1.7.0", engineRef: ENGINE_REF });
+  assert.equal(box1, box2);
+  assert.deepEqual(client.creates, [
+    { name: "cn-eve-1-7-0", gitUrl: ENGINE_REPOSITORY, revision: ENGINE_REF, networkPolicy: LAB_INSTALL_POLICY, cloneDir: "crashtest", tags: {} },
+  ]);
+  const box = client.boxes.get("cn-eve-1-7-0")!;
+  assert.deepEqual(box.calls.filter((call) => call.startsWith("detached ")), ["detached bash .ct/jobs/setup.sh"]);
+  assert.ok(box.files.get(".ct/jobs/setup.sh")!.includes(canarySetupScript("1.7.0")));
+  await assert.rejects(ensureCanaryLab(client, { version: "1.7.0", engineRef: "main" }), LabInputError);
+});
+
+test("startCanaryLane seals the lab and takes one of two lane slots", async () => {
+  const client = new MemoryClient();
+  const box = (await ensureCanaryLab(client, { version: "1.7.0", engineRef: ENGINE_REF })) as MemoryBox;
+  await assert.rejects(startCanaryLane(box, "naive"), /not set up/);
+  box.finish("setup", 0);
+  await startCanaryLane(box, "naive");
+  const policy = box.calls.indexOf('policy "deny-all"');
+  assert.ok(policy >= 0 && policy < box.calls.indexOf("detached bash .ct/jobs/lane-naive.sh"));
+  const script = box.files.get(".ct/jobs/lane-naive.sh")!;
+  assert.ok(script.includes("for i in 1 2; do"));
+  assert.ok(script.includes(canaryLaneCommand("naive")));
 });
