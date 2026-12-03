@@ -399,5 +399,7 @@ export async function startCanaryLane(box: LabBox, tool: string): Promise<void> 
   const setup = await jobStatus(box, "setup");
   if (setup.state !== "done") throw new Error(`the lab ${box.name} is not set up: the setup job is ${setup.state}`);
   await seal(box);
-  await startJob(box, `lane-${validateTool(tool)}`, canaryLaneCommand(tool), { slots: 2 });
+  // One lane at a time, as the reference was measured: the canary compares each cell's recovery and outcome, which
+  // depend on timing more than the stars do.
+  await startJob(box, `lane-${validateTool(tool)}`, canaryLaneCommand(tool), { slots: 1 });
 }

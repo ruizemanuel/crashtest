@@ -418,7 +418,7 @@ test("ensureCanaryLab creates a cn- lab of the engine repository at the commit a
   await assert.rejects(ensureCanaryLab(client, { version: "1.7.0", engineRef: "main" }), LabInputError);
 });
 
-test("startCanaryLane seals the lab and takes one of two lane slots", async () => {
+test("startCanaryLane seals the lab and runs one lane at a time, as the reference was measured", async () => {
   const client = new MemoryClient();
   const box = (await ensureCanaryLab(client, { version: "1.7.0", engineRef: ENGINE_REF })) as MemoryBox;
   await assert.rejects(startCanaryLane(box, "naive"), /not set up/);
@@ -427,6 +427,6 @@ test("startCanaryLane seals the lab and takes one of two lane slots", async () =
   const policy = box.calls.indexOf('policy "deny-all"');
   assert.ok(policy >= 0 && policy < box.calls.indexOf("detached bash .ct/jobs/lane-naive.sh"));
   const script = box.files.get(".ct/jobs/lane-naive.sh")!;
-  assert.ok(script.includes("for i in 1 2; do"));
+  assert.ok(script.includes("for i in 1; do"), "a single lane slot");
   assert.ok(script.includes(canaryLaneCommand("naive")));
 });

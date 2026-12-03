@@ -72,7 +72,7 @@ The refusals carry no account figures. Each says which limit was hit and how to 
 
 The zoo's `naive` and `approval_naive` run in a `cn-<version>` lab. The lab clones this repository at the engine
 commit, installs the engine and the zoo, and replaces the zoo's eve with the release. It then records the installed
-version, seals the lab and runs both lanes, two slots at a time. The result compares each tool's stars and each
+version, seals the lab and runs the two lanes one after the other, as the reference was measured. The result compares each tool's stars and each
 crash cell's kind, recovery and outcome with a reference. That reference is generated from two identical eve 1.5.0
 runs (`scripts/canary-reference.ts`, 8 cells):
 
