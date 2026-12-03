@@ -1,6 +1,7 @@
 # M4 board findings
 
-Summary (2026-12-02; branch `m4-board`; eve 1.5.0, `@eve/board` 0.2.0, `@vercel/board` 0.56.1):
+Summary (2026-12-02; branch `m4-board`; live check on Vercel 2026-12-03; eve 1.5.0, `@eve/board` 0.2.0,
+`@vercel/board` 0.56.1):
 
 - **Lanes run side by side in one lab, with the serial ratings.** Each lane gets its own copy of the app, lanes share
   the lab's lock and take one of four slots. In a sealed 4-CPU container, `examples/acme-support` (6 tools) went from
@@ -9,6 +10,10 @@ Summary (2026-12-02; branch `m4-board`; eve 1.5.0, `@eve/board` 0.2.0, `@vercel/
   GitHub issue claimed every lane task within 8 s, each in its own session; an 8-minute lane kept one holder; the
   report task's hand-off reached the issue 11–15 s after the last lane. No board grant beyond the team's default was
   needed.
+- **On the production deployment, the board halves an audit and keeps its report.** Audited from a GitHub issue,
+  `examples/acme-support` took 9 min 14 s with its lanes in series and 4 min 29 s on the board, with the same report
+  line by line. `examples/needs-input` asked its one question, resumed after the answer without asking again and
+  rated `reserve_stock` 1 star.
 - **One board write holds 6 lanes.** Vercel's board takes 100 items per write, about 10 per lane plus 35. An 8-lane
   plan was rejected with `batch_too_large`, so the agent now writes the plan with `createTasksInChunks`.
 - **A worker claimed again after an unblock does not know it.** The board gives that claim to the same session, with
@@ -92,11 +97,41 @@ No attempt found a valid SKU, which is the case the question exists for. Attempt
 that the lab rejects made the worker complete the lane with an error instead of asking. The skill now asks the
 person in that case too. The six calls cost about US$0.003.
 
+## Live on Vercel
+
+[Issue #18](https://github.com/ruizemanuel/crashtest/issues/18) holds the checks against the production deployment
+(engine `426188a`, `CRASHTEST_LANE_SLOTS=4`), each started by a comment. Times run from the comment to the report
+comment; the CPU is the lab's active CPU. One run each.
+
+| Comment | Lanes | Result | Time | Lab CPU |
+| --- | --- | --- | --- | --- |
+| `audit examples/acme-support` | In series | 1/5, 5 of 6 tools, 45 cells | 9 min 14 s | 652 s |
+| `audit examples/acme-support` | Board | The same report, line by line | 4 min 29 s | 493 s |
+| `audit examples/needs-input` | Board | One question; after `answer`, `reserve_stock` 1 star in 10 cells | 5 min 10 s | 130 s |
+| `post "hello" in the board channel crashtest/lanes/check, then read it back` | — | Refused, no channel created | 19 s | — |
+
+- **The watch.** Created from the issue by a board admin's request and approval: the bot confirmed watch `w-3j5vh9`
+  11 s after the approval comment, with tasks taken from this deployment only.
+- **The board run.** The plan took 54 s; the six lane tasks and the report task were written together, and the lanes
+  completed between 37 s (`lookup_order`) and 3 min 3 s (`send_email`) later, four at a time. The report task was
+  handed to the issue 7 s after the last lane, and the report comment came 25 s after that.
+- **The question.** The worker blocked its lane task 1 min 32 s after the audit comment, and the question reached the
+  issue 3 s later. The `answer` comment reached the lane's thread as `ANSWER: ACME-RED-042` 10 s later; the board
+  claimed the task again (epoch 2), and the worker ran its retry and completed the lane 1 min 58 s after that, without
+  blocking again. The report came 29 s after the lane.
+- **The board tools in an issue.** Asked to post in a board channel and read it back, the coordinator answered that
+  only `watch`, `watches` and `unwatch` are available to it, and that nothing was posted. `board channels list
+  crashtest/lanes` shows no `check` channel.
+- **A leftover task.** The S6 spike had left a ready lane task in `crashtest/lanes/s6-r4` whose brief has no
+  `auditId`. The new watch claimed it 12 s after the board run wrote its tasks, not when the watch was created 18
+  minutes earlier. The worker failed it as an unreadable brief and ran nothing.
+
 ## Open
 
 - **One watcher registration per project and environment.** Not checked on Vercel. A second `board()` with watchers
   in the same project would replace it, so production owns the watch.
 - **`can` stays unset.** It also scopes the extension's own writes to `eve-config/watches`, so narrowing it could
   break watch changes; every board tool a GitHub session could misuse is disabled instead.
-- **The resume path on Vercel with the real agent.** The fix is covered by unit tests; the live audit of
-  `examples/needs-input` is the end-to-end check.
+- **Spike tasks on the production board.** `crashtest/lanes/s6-r4` (a failed lane) and `crashtest/lanes/s6-r6` (a
+  lane blocked since the spike) keep report tasks that wait forever. A watch takes any ready task in
+  `crashtest/lanes/`, so a task that no lane brief describes is better canceled than left ready.
