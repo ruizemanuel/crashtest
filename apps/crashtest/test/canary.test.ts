@@ -260,3 +260,21 @@ test("releaseWatchPlan sends one message per new version", () => {
   ]);
   assert.deepEqual(releaseWatchPlan(["1.6.0", "1.6.1", "1.7.0"], ["1.6.0", "1.6.1", "1.7.0"]), []);
 });
+
+test("the changed headline counts the cells that changed, not the fields", () => {
+  const many: CanaryResult = {
+    version: "1.7.0",
+    verdict: "changed",
+    cells: 8,
+    changes: [
+      { tool: "naive", cellId: null, field: "stars", before: "1", after: "5" },
+      { tool: "naive", cellId: "post-settle", field: "kind", before: "dup", after: "clean" },
+      { tool: "naive", cellId: "post-settle", field: "recovery", before: "interrupted", after: "replayed" },
+      { tool: "naive", cellId: "post-effect-slow", field: "kind", before: "dup", after: "clean" },
+      { tool: "approval_naive", cellId: "post-settle", field: "outcome", before: "abandoned", after: "success" },
+    ],
+  };
+  for (const text of [canaryReplyText(many), canaryComment(many)]) assert.match(text, /recovery changed vs eve 1\.5\.0 in 3 of 8 cells \(in lab\):/);
+  const starsOnly: CanaryResult = { ...many, changes: [{ tool: "naive", cellId: null, field: "stars", before: "1", after: "2" }] };
+  assert.match(canaryReplyText(starsOnly), /^Canary result for eve 1\.7\.0: the ratings changed vs eve 1\.5\.0 with no cell changed \(8 cells, in lab\):/);
+});

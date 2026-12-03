@@ -178,8 +178,12 @@ function resultLines(r: CanaryResult): string[] {
   const head = `Canary result for eve ${r.version}:`;
   if (r.verdict === "failed") return [`${head} the lab could not rate it: ${sanitizeQuestion(r.error ?? "no error was recorded").replace(/\.+$/, "")}.`];
   if (r.verdict === "unchanged") return [`${head} recovery unchanged vs eve ${CANARY_BASE} (${r.cells} cells, in lab).`];
+  // A cell can change in several fields, and a tool's stars are not a cell: the headline counts distinct cells.
+  const cells = new Set(r.changes.filter((c) => c.cellId !== null).map((c) => `${c.tool}\n${c.cellId}`)).size;
   return [
-    `${head} recovery changed vs eve ${CANARY_BASE} in ${r.changes.length} of ${r.cells} cells (in lab):`,
+    cells === 0
+      ? `${head} the ratings changed vs eve ${CANARY_BASE} with no cell changed (${r.cells} cells, in lab):`
+      : `${head} recovery changed vs eve ${CANARY_BASE} in ${cells} of ${r.cells} cells (in lab):`,
     "",
     `| Tool | Cell | Field | eve ${CANARY_BASE} | eve ${r.version} |`,
     "| --- | --- | --- | --- | --- |",
