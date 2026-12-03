@@ -11,7 +11,7 @@ export type CapLimit = "tools" | "public-cpu" | "total-cpu" | "repo-daily" | "un
 
 export type CapDecision = { ok: true; uncapped: boolean; maxTools: number } | { ok: false; limit: CapLimit; message: string };
 
-/** The most tools an audit of an owner without a cap runs (spec U5). */
+/** The most tools an audit of an owner without a cap runs. */
 const UNCAPPED_MAX_TOOLS = 8;
 const MINUTE = 60_000;
 const DAY = 86_400_000;

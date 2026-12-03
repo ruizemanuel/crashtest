@@ -2,7 +2,7 @@
 // here is imported from the engine; the shapes below are the subset of its JSON the agent relies on.
 import { LabInputError, validateAppDir, validateRef, validateRepository } from "./lab.ts";
 
-/** At most this many tools per audit (spec U5). */
+/** At most this many tools per audit. */
 export const MAX_TOOLS = 8;
 
 /**
