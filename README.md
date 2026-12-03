@@ -6,7 +6,8 @@ The engine ([`packages/engine`](packages/engine), the `crashtest` CLI) rates eac
 agent ([`apps/crashtest`](apps/crashtest)) is a deployed eve agent that runs the engine from GitHub: comment
 `@eve-crashtest audit <appDir>` on an issue of a repository where its App is installed, and it audits the tools in a
 sealed sandbox, posts the report and, after your approval, opens the fix as a pull request. See the
-[agent's README](apps/crashtest/README.md).
+[agent's README](apps/crashtest/README.md). To keep a rating from slipping, run
+[Crashtest in your CI](#crashtest-in-your-ci).
 
 Each tool's lane runs in a copy of the app of its own, so up to four lanes run side by side in one lab and give the
 ratings of a serial run in less time (539 s instead of 1271 s for 21 tools). With `CRASHTEST_LANES=board`, the agent puts each lane on the team's

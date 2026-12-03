@@ -15,7 +15,7 @@ Mention the bot (the App's slug, `eve-crashtest` for this deployment) in a new i
 
 | Comment | What happens |
 | --- | --- |
-| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8). The report is posted as its own comment, followed by a short summary. |
+| `@eve-crashtest audit [appDir] [tools…]` | Audits the eve app at `appDir` (default `.`) on this repository's default branch: every tool the engine finds, or only the named ones (at most 8; at most 4 in a [public audit](#lab-time)). The report is posted as its own comment, followed by a short summary. |
 | `@eve-crashtest fix [tools…]` | After an audit: prepares a fix for the tools rated below 4 stars (at most 3) and asks to open a pull request. |
 | `@eve-crashtest approve` / `deny` | Answers the pull-request request. Only the person who asked for the fix can answer it. |
 | `@eve-crashtest answer <tool> <text>` / `skip <tool>` | Board lanes only: answers the question a lane asked in the thread (see [Board lanes](#board-lanes)), or leaves that lane not evaluated. |
@@ -35,7 +35,8 @@ A comment starts a turn only when all of these hold:
 
 - it is a new comment that mentions the bot (edited comments, bots and the App's own comments are ignored);
 - a person (a GitHub user, not a bot or an organization) wrote it;
-- the repository owner is listed in `CRASHTEST_ALLOWED_OWNERS` (an empty list allows nobody);
+- the repository owner is listed in `CRASHTEST_ALLOWED_OWNERS` (an empty list allows nobody; `*` allows any owner,
+  which makes the App public);
 - that person has `write`, `maintain` or `admin` permission on the repository.
 
 Any other comment is ignored.
@@ -122,7 +123,13 @@ gets at most two retries and asks one question at most: a task a person answered
 
 | Variable | Meaning |
 | --- | --- |
-| `CRASHTEST_ALLOWED_OWNERS` | Comma-separated repository owners whose repositories may be audited. Empty or unset allows nobody. |
+| `CRASHTEST_ALLOWED_OWNERS` | Comma-separated repository owners whose repositories may be audited. Empty or unset allows nobody; `*` allows any owner. |
+| `CRASHTEST_UNCAPPED_OWNERS` | Comma-separated owners without the [lab-time cap](#lab-time): never measured, up to 8 tools, and their labs never spend the public budget. Empty or unset: every owner has the cap. |
+| `CRASHTEST_PUBLIC_CPU_MIN` | Minutes of Sandbox Active CPU that public audits may use in 30 days. Default 120. |
+| `CRASHTEST_TOTAL_CPU_MIN` | Minutes of Sandbox Active CPU that every lab of the project may use in 30 days, the canary's included. Default 240. |
+| `CRASHTEST_REPO_AUDITS_PER_DAY` | Public audits a repository gets in 24 hours. Default 2. |
+| `CRASHTEST_PUBLIC_MAX_TOOLS` | Tools a public audit runs. Default 4. |
+| `CRASHTEST_CANARY_ISSUE` | `owner/repo#<n>`: the issue where the [release canary](#release-canary) comments its results. Unset: the results stay on the board. |
 | `CRASHTEST_ENGINE_REF` | The full commit SHA of this repository whose engine the lab clones. Falls back to `VERCEL_GIT_COMMIT_SHA`; the commit must be pushed. |
 | `CRASHTEST_LANES` | `board` fans the lanes of a GitHub audit out on the Vercel Board. Anything else, or unset, runs them one after another. |
 | `CRASHTEST_BOARD_ADMINS` | Comma-separated GitHub logins that may create, list and remove board watches. Empty or unset allows nobody. |
@@ -148,14 +155,50 @@ The models go through Vercel AI Gateway with the deployment's OIDC token; the la
 Local runs use `eve dev`; outside GitHub the request names the repository: `audit <owner/repo> [appDir] [tools…]`.
 `scripts/lab-smoke.ts` exercises a lab end to end without a model.
 
+`pnpm eval` runs the eval suite in `evals/` against a local `eve dev` with the real model and stubbed tools: the
+audit order, the not-evaluated reply, both answers to the pull-request approval, and an `approve` with nothing to
+approve. One run costs about US$0.01. Only the local-development caller may stub tools, so a deployment refuses
+stubs.
+
+## Release canary
+
+The `eve-release-watch` schedule runs every day at 13:00 UTC. It reads eve's published versions from npm. For each
+stable version above 1.5.0 without a release thread (at most 3 a day), it opens a thread `eve <v> published` in the
+board channel `crashtest/releases`. In that thread the agent rates the zoo's `naive` and `approval_naive` on that eve
+in a `cn-<version>` lab and replies once with the result against eve 1.5.0: unchanged, changed (with each cell that
+moved) or failed. With `CRASHTEST_CANARY_ISSUE` set, the result is also posted as a comment on that issue. Only the
+schedule's own sessions run a canary; a person cannot ask for one.
+
+Run it by hand on the deployment with `vercel schedules invoke eve.eve-release-watch`; a second run opens nothing for
+the versions it already has. A canary lab counts toward `CRASHTEST_TOTAL_CPU_MIN`. In Docker, one version took about
+two minutes of process CPU (setup and two lanes); the Active CPU on Vercel is in the
+[ops findings](../../docs/findings/m4-ops.md).
+
 ## Caps
 
 - The root agent (`anthropic/claude-haiku-5.5`) stops a session at US$0.50 or 40,000 output tokens per window, and
   the `fixer` (`anthropic/claude-sonnet-5.5`) at US$0.50.
 - At most 8 tools per audit and 3 per fix request.
+- The lab-time cap below, for every owner not in `CRASHTEST_UNCAPPED_OWNERS`.
 - A lab sandbox has 4 vCPUs and a 45-minute session.
 - At most `CRASHTEST_LANE_SLOTS` lanes (1 to 4, default 4) run at the same time in one lab; setup, plan, report and fix
   run alone.
+
+## Lab time
+
+Labs run on the project's Sandbox Active CPU, which the Hobby plan caps at 5 hours a month. Before an audit creates
+its lab, the agent sums the active CPU of the labs created in the last 30 days and refuses the audit when:
+
+- it names more than `CRASHTEST_PUBLIC_MAX_TOOLS` tools (an unnamed plan is trimmed to that many, and the summary
+  names the rest);
+- every lab together reached `CRASHTEST_TOTAL_CPU_MIN`;
+- public audits reached `CRASHTEST_PUBLIC_CPU_MIN`;
+- the repository already had `CRASHTEST_REPO_AUDITS_PER_DAY` audits in the last 24 hours.
+
+Labs are tagged with their owner and repository. The public budget counts only labs of owners with the cap. An
+uncapped owner is never measured and does not spend the public budget, only the total. When the agent cannot read
+the usage, it refuses public audits. A refusal names the limit and the command that runs the same audit locally,
+`npx eve-crashtest run --app <dir>`.
 
 ## Limits
 
@@ -163,5 +206,6 @@ Local runs use `eve dev`; outside GitHub the request names the repository: `audi
 - One lab per audit. A lane that fails leaves the lab running for the other lanes; the lab stops after the report, or
   at its timeout.
 - One audit per comment; a new audit in the same thread starts a new lab.
-- The fix pull request holds the patch only (not the report, the badge or a CI workflow).
+- The fix pull request holds the patch only (not the report, the badge or a CI workflow). Its body ends with the job
+  that runs [Crashtest in CI](../../README.md#crashtest-in-your-ci) on the audited app.
 - Labs are stopped, not deleted, after an audit, so their files stay for a fix; nothing deletes them yet.

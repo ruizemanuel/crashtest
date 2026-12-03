@@ -132,6 +132,11 @@ comment; the CPU is the lab's active CPU. One run each.
   in the same project would replace it, so production owns the watch.
 - **`can` stays unset.** It also scopes the extension's own writes to `eve-config/watches`, so narrowing it could
   break watch changes; every board tool a GitHub session could misuse is disabled instead.
-- **Spike tasks on the production board.** `crashtest/lanes/s6-r4` (a failed lane) and `crashtest/lanes/s6-r6` (a
-  lane blocked since the spike) keep report tasks that wait forever. A watch takes any ready task in
-  `crashtest/lanes/`, so a task that no lane brief describes is better canceled than left ready.
+- **Spike tasks on the production board: canceled.** `crashtest/lanes/s6-r4` (a failed lane) and
+  `crashtest/lanes/s6-r6` (a lane blocked since the spike) held report tasks that would wait forever. With the user's
+  OK on 2026-12-03, their lanes and reports were canceled with `board tasks cancel` and the user's login. A watch
+  takes any ready task in `crashtest/lanes/`, so a task that no lane brief describes is better canceled than left
+  ready. A third channel, `crashtest/lanes/a0123456789ab`, holds the tests' fixture audit: two lanes (`send_email`,
+  `refund_payment`) and a report. They were written on 2026-12-02 at 19:43:53 UTC through the user's login, 92
+  seconds before the board-client tests gained their guard that points `BOARD_URL` at a closed local port. They are
+  canceled too.
