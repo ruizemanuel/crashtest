@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sandbox } from "@vercel/sandbox";
 import { LAB_INSTALL_POLICY } from "../agent/lib/lab.ts";
-import { BASH_ARGS, cloneLookup, LAB_IMAGE, LAB_TIMEOUT_MS, labBoxOf, sandboxCreateParams } from "../agent/lib/vercel-lab.ts";
+import { BASH_ARGS, cloneLookup, LAB_IMAGE, LAB_TIMEOUT_MS, labBoxOf, labUsageOf, sandboxCreateParams, UNKNOWN_LAB_CPU_MS } from "../agent/lib/vercel-lab.ts";
 
 type Run = { cmd: string; args?: string[]; cwd?: string; detached?: boolean };
 
@@ -88,4 +88,15 @@ test("create tags the sandbox with its clone directory", () => {
   };
   assert.deepEqual(sandboxCreateParams(spec), expected);
   assert.deepEqual(sandboxCreateParams({ ...spec, revision: "abc1234" }), { ...expected, source: { ...expected.source, revision: "abc1234" } });
+});
+
+test("labUsageOf reads CPU and the owner and repo tags", () => {
+  const usage = labUsageOf({ name: "ct-a1", createdAt: 5, totalActiveCpuDurationMs: 1000, tags: { clone: "x", owner: "acme", repo: "agent" } });
+  assert.deepEqual(usage, { name: "ct-a1", createdAt: 5, cpuMs: 1000, owner: "acme", repo: "agent" });
+});
+
+test("labUsageOf counts a lab without reported CPU as 8 minutes", () => {
+  const usage = labUsageOf({ name: "ct-a2", createdAt: 7 });
+  assert.equal(UNKNOWN_LAB_CPU_MS, 480_000);
+  assert.deepEqual(usage, { name: "ct-a2", createdAt: 7, cpuMs: 480_000, owner: null, repo: null });
 });

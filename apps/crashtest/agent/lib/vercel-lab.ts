@@ -97,6 +97,44 @@ export function labBoxOf(sandbox: Sandbox): LabBox {
   };
 }
 
+/** A lab's share of the project's Sandbox time, from the sandbox listing. */
+export type LabUsage = { name: string; createdAt: number; cpuMs: number; owner: string | null; repo: string | null };
+
+/**
+ * What a lab without reported CPU counts as: a typical public audit of 4 tools. A running lab may not report its CPU
+ * yet, and counting it as nothing would let several audits start against the same budget.
+ */
+export const UNKNOWN_LAB_CPU_MS = 480_000;
+
+/** One listed sandbox as lab usage: its cumulative active CPU and the owner and repo tags the agent set at creation. */
+export function labUsageOf(entry: { name: string; createdAt: number; totalActiveCpuDurationMs?: number; tags?: Record<string, string> }): LabUsage {
+  const cpu = entry.totalActiveCpuDurationMs;
+  return {
+    name: entry.name,
+    createdAt: entry.createdAt,
+    cpuMs: typeof cpu === "number" && Number.isFinite(cpu) && cpu >= 0 ? cpu : UNKNOWN_LAB_CPU_MS,
+    owner: entry.tags?.owner ?? null,
+    repo: entry.tags?.repo ?? null,
+  };
+}
+
+/**
+ * The labs whose name starts with one of `prefixes`, created at or after `since` (ms since the epoch), newest first.
+ * One listing by creation time: the API takes `namePrefix` only when sorting by name.
+ */
+export async function labUsage(since: number, prefixes: readonly string[] = ["ct-", "cn-"]): Promise<LabUsage[]> {
+  const { Sandbox } = await import("@vercel/sandbox");
+  const labs: LabUsage[] = [];
+  const listing = await Sandbox.list({ sortBy: "createdAt", sortOrder: "desc" });
+  pages: for await (const page of listing.pages()) {
+    for (const entry of page.sandboxes) {
+      if (entry.createdAt < since) break pages;
+      if (prefixes.some((prefix) => entry.name.startsWith(prefix))) labs.push(labUsageOf(entry));
+    }
+  }
+  return labs;
+}
+
 export function vercelLabClient(): LabClient {
   return {
     async find(name) {
