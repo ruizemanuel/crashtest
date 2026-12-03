@@ -1,0 +1,196 @@
+// The release canary: pure rules. When eve publishes a stable version, Crashtest rates two zoo tools on it in a lab
+// of its own and compares their recovery with eve 1.5.0, the version Crashtest pins. One board thread per version in
+// `crashtest/releases` is both where the run happens and the record of versions seen; the result is written there by
+// code, and a comment in a public issue mirrors it. Nothing here is written by the model.
+import type { GitHubTarget } from "./board.ts";
+import { sanitizeQuestion } from "./github.ts";
+import { LabInputError, validateRepository } from "./lab.ts";
+
+export const CANARY_CHANNEL = "crashtest/releases";
+export const CANARY_TOOLS = ["naive", "approval_naive"] as const;
+export const CANARY_APP = "packages/engine/test/fixtures/zoo";
+/** The eve version Crashtest pins, and the canary's reference. */
+export const CANARY_BASE = "1.5.0";
+
+const VERSION = /^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/;
+const FENCE = "```";
+
+export type CellSignature = { cellId: string; kind: string; recovery: string; outcome: string };
+export type ToolSignature = { tool: string; stars: number | null; cells: CellSignature[] };
+export type CanaryReference = { eve: string; tools: ToolSignature[] };
+export type CanaryChange = { tool: string; cellId: string | null; field: "stars" | "kind" | "recovery" | "outcome" | "missing"; before: string; after: string };
+export type CanaryResult = { version: string; verdict: "unchanged" | "changed" | "failed"; cells: number; changes: CanaryChange[]; error?: string };
+
+/** A stable eve version, `major.minor.patch`: prereleases and anything else are not canaried. */
+export function isCanaryVersion(version: string): boolean {
+  return VERSION.test(version);
+}
+
+function versionParts(version: string): [number, number, number] {
+  const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
+  return [major, minor, patch];
+}
+
+function compareVersions(a: string, b: string): number {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
+
+/** The canary lab of a version: `cn-eve-1-7-0`. */
+export function canaryLabName(version: string): string {
+  if (!isCanaryVersion(version)) throw new LabInputError(`eve version ${JSON.stringify(version)} must be major.minor.patch`);
+  return `cn-eve-${version.replaceAll(".", "-")}`;
+}
+
+/** The stable versions above 1.5.0 that have no release thread yet, oldest first, at most `max`. */
+export function newCanaryVersions(published: string[], seen: string[], max = 3): string[] {
+  const fresh = new Set(published.filter((version) => isCanaryVersion(version) && compareVersions(version, CANARY_BASE) > 0 && !seen.includes(version)));
+  return [...fresh].sort(compareVersions).slice(0, Math.max(0, max));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStars(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5);
+}
+
+/** What the canary compares of one lane: the stars and each cell's kind, recovery and outcome; null for anything else. */
+export function toolSignature(lane: unknown): ToolSignature | null {
+  if (!isRecord(lane) || typeof lane.tool !== "string" || !isRecord(lane.rating)) return null;
+  const { stars, cells } = lane.rating;
+  if (!isStars(stars) || !Array.isArray(cells)) return null;
+  const signatures: CellSignature[] = [];
+  for (const cell of cells) {
+    if (!isRecord(cell)) return null;
+    const { cellId, kind, recovery, outcome } = cell;
+    if (typeof cellId !== "string" || typeof kind !== "string" || typeof recovery !== "string" || typeof outcome !== "string") return null;
+    signatures.push({ cellId, kind, recovery, outcome });
+  }
+  return { tool: lane.tool, stars, cells: signatures };
+}
+
+function starsText(stars: number | null): string {
+  return stars === null ? "not evaluated" : String(stars);
+}
+
+/** What changed from the reference: per tool its stars, and per reference cell its kind, recovery and outcome. */
+export function canaryChanges(reference: ToolSignature[], current: ToolSignature[]): CanaryChange[] {
+  const changes: CanaryChange[] = [];
+  for (const before of reference) {
+    const after = current.find((tool) => tool.tool === before.tool);
+    if (after === undefined) {
+      changes.push({ tool: before.tool, cellId: null, field: "missing", before: "present", after: "absent" });
+      continue;
+    }
+    if (before.stars !== after.stars) changes.push({ tool: before.tool, cellId: null, field: "stars", before: starsText(before.stars), after: starsText(after.stars) });
+    for (const cell of before.cells) {
+      const now = after.cells.find((candidate) => candidate.cellId === cell.cellId);
+      if (now === undefined) {
+        changes.push({ tool: before.tool, cellId: cell.cellId, field: "missing", before: "present", after: "absent" });
+        continue;
+      }
+      for (const field of ["kind", "recovery", "outcome"] as const) {
+        if (cell[field] !== now[field]) changes.push({ tool: before.tool, cellId: cell.cellId, field, before: cell[field], after: now[field] });
+      }
+    }
+  }
+  return changes;
+}
+
+export function canaryThreadText(version: string): string {
+  return `eve ${version} published`;
+}
+
+export function canaryRunMessage(version: string): string {
+  return `Run the release canary for eve ${version}: call run_canary with version ${version}, then hand_off_canary with version ${version}.`;
+}
+
+export function canaryHandOffMessage(version: string): string {
+  return `The release canary of eve ${version} is done. Call canary_comment with version ${version}.`;
+}
+
+export function canaryMarker(version: string): string {
+  return `<!-- crashtest:canary:${version} -->`;
+}
+
+/** The result in words: one sentence, and for a change a table of what changed. */
+function resultLines(r: CanaryResult): string[] {
+  const head = `Canary result for eve ${r.version}:`;
+  if (r.verdict === "failed") return [`${head} the lab could not rate it: ${sanitizeQuestion(r.error ?? "no error was recorded").replace(/\.+$/, "")}.`];
+  if (r.verdict === "unchanged") return [`${head} recovery unchanged vs eve ${CANARY_BASE} (${r.cells} cells, in lab).`];
+  return [
+    `${head} recovery changed vs eve ${CANARY_BASE} in ${r.changes.length} of ${r.cells} cells (in lab):`,
+    "",
+    `| Tool | Cell | Field | eve ${CANARY_BASE} | eve ${r.version} |`,
+    "| --- | --- | --- | --- | --- |",
+    ...r.changes.map((c) => `| \`${c.tool}\` | ${c.cellId ?? "(tool)"} | ${c.field} | ${c.before} | ${c.after} |`),
+  ];
+}
+
+/** The release thread's result reply: the result in words, then a `ct-canary` block that canary_comment reads back. */
+export function canaryReplyText(r: CanaryResult): string {
+  return [...resultLines(r), "", `${FENCE}ct-canary`, JSON.stringify(r), FENCE].join("\n");
+}
+
+const FIELDS = new Set(["stars", "kind", "recovery", "outcome", "missing"]);
+
+function changeOf(value: unknown): CanaryChange | null {
+  if (!isRecord(value)) return null;
+  const { tool, cellId, field, before, after } = value;
+  if (typeof tool !== "string" || (cellId !== null && typeof cellId !== "string") || typeof field !== "string" || !FIELDS.has(field)) return null;
+  if (typeof before !== "string" || typeof after !== "string") return null;
+  return { tool, cellId, field: field as CanaryChange["field"], before, after };
+}
+
+/** The result of a reply's last `ct-canary` block, only when every field is one a canary result has. */
+export function parseCanaryReply(text: string): CanaryResult | null {
+  const last = [...text.matchAll(/```ct-canary\n([\s\S]*?)\n```/g)].at(-1);
+  if (last === undefined) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(last[1]!);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || typeof value.version !== "string" || !isCanaryVersion(value.version)) return null;
+  const { verdict, cells, changes, error } = value;
+  if (verdict !== "unchanged" && verdict !== "changed" && verdict !== "failed") return null;
+  if (typeof cells !== "number" || !Number.isInteger(cells) || cells < 0 || !Array.isArray(changes)) return null;
+  if (error !== undefined && typeof error !== "string") return null;
+  const parsed = changes.map(changeOf);
+  if (parsed.some((change) => change === null)) return null;
+  return { version: value.version, verdict, cells, changes: parsed as CanaryChange[], ...(error === undefined ? {} : { error }) };
+}
+
+/** The public issue's comment for a version: its marker, the result, and what was crash-tested. */
+export function canaryComment(r: CanaryResult): string {
+  return [
+    canaryMarker(r.version),
+    `### eve ${r.version}`,
+    "",
+    ...resultLines(r),
+    "",
+    "Fixtures `naive` and `approval_naive` of the Crashtest zoo; the results describe the lab only.",
+  ].join("\n");
+}
+
+/** The canary issue from `CRASHTEST_CANARY_ISSUE` (`owner/repo#<n>`), or null when it is unset or malformed. */
+export function canaryIssueOf(env: Record<string, string | undefined>): GitHubTarget | null {
+  const match = /^([^/#\s]+)\/([^/#\s]+)#([1-9]\d{0,9})$/.exec(env.CRASHTEST_CANARY_ISSUE?.trim() ?? "");
+  if (match === null) return null;
+  const [, owner, repo, number] = match as unknown as [string, string, string, string];
+  try {
+    validateRepository(`${owner}/${repo}`);
+  } catch (err) {
+    if (err instanceof LabInputError) return null;
+    throw err;
+  }
+  return { owner, repo, kind: "issue", number: Number(number) };
+}
+
+/** canary_comment's output, which the GitHub channel posts as the canary issue's comment. */
+export function isCanaryOutput(output: unknown): output is { canary: string; markdown: string } {
+  return isRecord(output) && typeof output.canary === "string" && isCanaryVersion(output.canary) && typeof output.markdown === "string";
+}

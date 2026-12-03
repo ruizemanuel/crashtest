@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CANARY_APP,
+  CANARY_CHANNEL,
+  CANARY_TOOLS,
+  canaryChanges,
+  canaryComment,
+  canaryHandOffMessage,
+  canaryIssueOf,
+  canaryLabName,
+  canaryMarker,
+  canaryReplyText,
+  canaryRunMessage,
+  canaryThreadText,
+  isCanaryOutput,
+  isCanaryVersion,
+  newCanaryVersions,
+  parseCanaryReply,
+  toolSignature,
+  type CanaryResult,
+  type ToolSignature,
+} from "../agent/lib/canary.ts";
+
+const CELL_IDS = ["baseline-1", "baseline-2", "post-effect-fast-stable", "post-effect-fast-fresh", "post-effect-slow", "post-settle"];
+
+/** A lane result shaped as the engine's `LaneResult`, with every field the engine writes. */
+function laneResult(tool: string, stars: number | null, change: Record<string, Record<string, string>> = {}) {
+  return {
+    tool,
+    runs: 9,
+    wallMs: 1234,
+    rating: {
+      tool,
+      stars,
+      approval: false,
+      benignRepeats: false,
+      identity: [],
+      summary: "s",
+      recommendation: "r",
+      cells: CELL_IDS.map((cellId) => ({
+        cellId,
+        kind: "clean",
+        recovery: cellId.startsWith("baseline") ? "none" : "replayed",
+        outcome: "success",
+        stateChanges: 1,
+        expected: 1,
+        benignRepeats: 0,
+        attempts: 1,
+        evidence: [],
+        ...change[cellId],
+      })),
+    },
+  };
+}
+
+const sig = (tool: string, stars: number | null, change: Record<string, Record<string, string>> = {}): ToolSignature => toolSignature(laneResult(tool, stars, change))!;
+
+test("canary constants name the release channel, the fixtures and the zoo", () => {
+  assert.equal(CANARY_CHANNEL, "crashtest/releases");
+  assert.deepEqual([...CANARY_TOOLS], ["naive", "approval_naive"]);
+  assert.equal(CANARY_APP, "packages/engine/test/fixtures/zoo");
+  assert.equal(canaryLabName("1.7.0"), "cn-eve-1-7-0");
+  assert.equal(isCanaryVersion("1.7.0"), true);
+  for (const bad of ["1.7", "1.7.0-rc.1", "v1.7.0", "1.7.0 ", "01.7.0x"]) assert.equal(isCanaryVersion(bad), false, bad);
+});
+
+test("newCanaryVersions keeps stable versions above 1.5.0 in numeric order, at most 3", () => {
+  const published = ["1.4.0", "1.5.0", "1.10.0", "1.6.0", "1.6.1", "1.7.0-rc.1", "1.7.0", "1.9.0"];
+  assert.deepEqual(newCanaryVersions(published, ["1.6.0"]), ["1.6.1", "1.7.0", "1.9.0"]);
+  assert.deepEqual(newCanaryVersions(published, ["1.6.0"], 5), ["1.6.1", "1.7.0", "1.9.0", "1.10.0"]);
+  assert.deepEqual(newCanaryVersions(["2.0.0", "1.5.1"], []), ["1.5.1", "2.0.0"]);
+  assert.deepEqual(newCanaryVersions(["1.5.0", "1.4.9"], []), []);
+});
+
+test("toolSignature reads stars and each cell's kind, recovery and outcome", () => {
+  const signature = sig("naive", 1, { "post-settle": { kind: "dup", recovery: "interrupted" } });
+  assert.equal(signature.tool, "naive");
+  assert.equal(signature.stars, 1);
+  assert.equal(signature.cells.length, 6);
+  assert.deepEqual(signature.cells[5], { cellId: "post-settle", kind: "dup", recovery: "interrupted", outcome: "success" });
+  assert.deepEqual(signature.cells[0], { cellId: "baseline-1", kind: "clean", recovery: "none", outcome: "success" });
+  for (const garbage of [{}, null, "x", { tool: "t", rating: { stars: 1, cells: [{ kind: "clean" }] } }, { tool: "t", rating: { stars: "1", cells: [] } }]) {
+    assert.equal(toolSignature(garbage), null, JSON.stringify(garbage));
+  }
+  assert.equal(toolSignature(laneResult("naive", null))?.stars, null);
+});
+
+test("canaryChanges lists stars and cell changes, and missing cells", () => {
+  const reference = [sig("naive", 1), sig("approval_naive", 2)];
+  assert.deepEqual(canaryChanges(reference, [sig("naive", 1), sig("approval_naive", 2)]), []);
+  const changed = canaryChanges(reference, [sig("naive", 2, { "post-settle": { recovery: "interrupted" } }), sig("approval_naive", 2)]);
+  assert.deepEqual(changed, [
+    { tool: "naive", cellId: null, field: "stars", before: "1", after: "2" },
+    { tool: "naive", cellId: "post-settle", field: "recovery", before: "replayed", after: "interrupted" },
+  ]);
+  const shorter: ToolSignature = { ...sig("naive", 1), cells: sig("naive", 1).cells.slice(0, 5) };
+  assert.deepEqual(canaryChanges([sig("naive", 1)], [shorter]), [{ tool: "naive", cellId: "post-settle", field: "missing", before: "present", after: "absent" }]);
+  assert.deepEqual(canaryChanges([sig("naive", 1)], []), [{ tool: "naive", cellId: null, field: "missing", before: "present", after: "absent" }]);
+  assert.deepEqual(canaryChanges([sig("naive", 1)], [sig("naive", null)]), [{ tool: "naive", cellId: null, field: "stars", before: "1", after: "not evaluated" }]);
+});
+
+const UNCHANGED: CanaryResult = { version: "1.7.0", verdict: "unchanged", cells: 12, changes: [] };
+const CHANGED: CanaryResult = {
+  version: "1.7.0",
+  verdict: "changed",
+  cells: 12,
+  changes: [{ tool: "naive", cellId: "post-settle", field: "recovery", before: "replayed", after: "interrupted" }],
+};
+const FAILED: CanaryResult = { version: "1.7.0", verdict: "failed", cells: 0, changes: [], error: "the lab installed eve 1.6.1, not 1.7.0" };
+
+test("a failed canary never says unchanged", () => {
+  for (const text of [canaryReplyText(FAILED), canaryComment(FAILED)]) {
+    assert.match(text, /could not rate/);
+    assert.doesNotMatch(text, /unchanged/);
+  }
+  assert.match(canaryReplyText(UNCHANGED), /^Canary result for eve 1\.7\.0: recovery unchanged vs eve 1\.5\.0 \(12 cells, in lab\)\./);
+  assert.match(canaryReplyText(CHANGED), /^Canary result for eve 1\.7\.0: recovery changed vs eve 1\.5\.0 in 1 of 12 cells \(in lab\):/);
+  assert.match(canaryReplyText(CHANGED), /\| Tool \| Cell \| Field \| eve 1\.5\.0 \| eve 1\.7\.0 \|/);
+  assert.match(canaryReplyText(CHANGED), /\| `naive` \| post-settle \| recovery \| replayed \| interrupted \|/);
+});
+
+test("canaryReplyText round-trips through parseCanaryReply", () => {
+  for (const result of [UNCHANGED, CHANGED, FAILED]) assert.deepEqual(parseCanaryReply(canaryReplyText(result)), result);
+  assert.equal(parseCanaryReply("Canary result for eve 1.7.0: recovery unchanged"), null);
+  assert.equal(parseCanaryReply("```ct-canary\n{\"version\":\"x\"}\n```"), null);
+});
+
+test("canaryComment carries its marker, says in lab, and neutralizes mentions and issue refs in the error", () => {
+  const comment = canaryComment({ ...FAILED, error: "@octocat broke #12 at https://evil.example" });
+  assert.ok(comment.startsWith(canaryMarker("1.7.0")));
+  assert.equal(canaryMarker("1.7.0"), "<!-- crashtest:canary:1.7.0 -->");
+  assert.match(comment, /### eve 1\.7\.0/);
+  assert.doesNotMatch(comment, /@octocat|#12|https:\/\//);
+  for (const result of [UNCHANGED, CHANGED, FAILED]) {
+    const text = canaryComment(result);
+    assert.match(text, /in lab|the lab only/);
+    assert.doesNotMatch(text, /\b(verified|safe)\b/i);
+    assert.match(text, /Fixtures `naive` and `approval_naive` of the Crashtest zoo; the results describe the lab only\./);
+  }
+});
+
+test("canary messages name the version and the next tool", () => {
+  assert.equal(canaryThreadText("1.7.0"), "eve 1.7.0 published");
+  assert.equal(canaryRunMessage("1.7.0"), "Run the release canary for eve 1.7.0: call run_canary with version 1.7.0, then hand_off_canary with version 1.7.0.");
+  assert.equal(canaryHandOffMessage("1.7.0"), "The release canary of eve 1.7.0 is done. Call canary_comment with version 1.7.0.");
+});
+
+test("canaryIssueOf reads owner/repo#n", () => {
+  assert.deepEqual(canaryIssueOf({ CRASHTEST_CANARY_ISSUE: "ruizemanuel/crashtest#20" }), { owner: "ruizemanuel", repo: "crashtest", kind: "issue", number: 20 });
+  for (const bad of ["", "x#1", "a/b#0", "a/b", "a/b#1x", "../b#1"]) assert.equal(canaryIssueOf({ CRASHTEST_CANARY_ISSUE: bad }), null, bad);
+  assert.equal(canaryIssueOf({}), null);
+});
+
+test("isCanaryOutput recognizes canary_comment's output only", () => {
+  assert.equal(isCanaryOutput({ canary: "1.7.0", markdown: "x" }), true);
+  for (const other of [{ canary: "1.7", markdown: "x" }, { canary: "1.7.0" }, { auditId: "a1", markdown: "x" }, null]) assert.equal(isCanaryOutput(other), false);
+});
