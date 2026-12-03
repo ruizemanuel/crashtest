@@ -4,6 +4,7 @@ import {
   CANARY_APP,
   CANARY_CHANNEL,
   CANARY_TOOLS,
+  canaryCallerError,
   canaryChanges,
   canaryComment,
   canaryHandOffMessage,
@@ -13,6 +14,7 @@ import {
   canaryReplyText,
   canaryRunMessage,
   canaryThreadText,
+  canaryVerdict,
   isCanaryOutput,
   isCanaryVersion,
   newCanaryVersions,
@@ -52,6 +54,12 @@ function laneResult(tool: string, stars: number | null, change: Record<string, R
       })),
     },
   };
+}
+
+/** A lane result for a tool the engine could not rate, as it writes one: no stars, no cells, and the reason. */
+function notRated(tool: string, reason: string, detail: string) {
+  const lane = laneResult(tool, null);
+  return { ...lane, runs: 2, rating: { ...lane.rating, na: { reason, detail }, cells: [] } };
 }
 
 const sig = (tool: string, stars: number | null, change: Record<string, Record<string, string>> = {}): ToolSignature => toolSignature(laneResult(tool, stars, change))!;
@@ -155,4 +163,57 @@ test("canaryIssueOf reads owner/repo#n", () => {
 test("isCanaryOutput recognizes canary_comment's output only", () => {
   assert.equal(isCanaryOutput({ canary: "1.7.0", markdown: "x" }), true);
   for (const other of [{ canary: "1.7", markdown: "x" }, { canary: "1.7.0" }, { auditId: "a1", markdown: "x" }, null]) assert.equal(isCanaryOutput(other), false);
+});
+
+test("canaryCallerError refuses anything but the schedule's session in that version's release thread", () => {
+  const ok = { scheduled: true, boardThread: "m1", root: { channel: "crashtest/releases", text: "eve 1.7.0 published", mine: true }, version: "1.7.0" };
+  assert.equal(canaryCallerError(ok), null);
+  const refused: [string, typeof ok | Record<string, unknown>][] = [
+    ["not the schedule", { ...ok, scheduled: false }],
+    ["outside the board", { ...ok, boardThread: null }],
+    ["no root", { ...ok, root: null }],
+    ["another channel", { ...ok, root: { ...ok.root, channel: "crashtest/a0123456789ab" } }],
+    ["another version's thread", { ...ok, root: { ...ok.root, text: "eve 1.6.0 published" } }],
+    ["someone else's root", { ...ok, root: { ...ok.root, mine: false } }],
+    ["not a version", { ...ok, version: "1.7", root: { ...ok.root, text: "eve 1.7 published" } }],
+  ];
+  for (const [name, caller] of refused) {
+    const error = canaryCallerError(caller as typeof ok);
+    assert.equal(typeof error, "string", name);
+    assert.ok(error!.length > 0, name);
+  }
+});
+
+test("canaryVerdict fails on a wrong eve version or a lane without a result, and compares otherwise", () => {
+  const reference = [sig("naive", 1), sig("approval_naive", 2)];
+  const done = (tool: string, stars: number, change: Record<string, Record<string, string>> = {}) => ({ tool, state: "done", stdout: JSON.stringify(laneResult(tool, stars, change)) });
+  const lanes = [done("naive", 1), done("approval_naive", 2)];
+  const verdict = (installed: string | null, l: { tool: string; state: string; stdout?: string; error?: string }[]) => canaryVerdict({ version: "1.7.0", installed, lanes: l, reference });
+
+  assert.deepEqual(verdict("1.7.0", lanes), { version: "1.7.0", verdict: "unchanged", cells: 12, changes: [] });
+  const changed = verdict("1.7.0", [done("naive", 1, { "post-settle": { recovery: "interrupted" } }), lanes[1]!]);
+  assert.equal(changed.verdict, "changed");
+  assert.equal(changed.cells, 12);
+  assert.equal(changed.changes.length, 1);
+
+  const failures: [string | null, typeof lanes | { tool: string; state: string; error?: string }[], RegExp][] = [
+    ["1.6.1", lanes, /^the lab installed eve 1\.6\.1, not 1\.7\.0$/],
+    [null, lanes, /^the lab installed eve \(none\), not 1\.7\.0$/],
+    ["1.7.0", [lanes[0]!, { tool: "approval_naive", state: "running" }], /approval_naive lane did not finish/],
+    ["1.7.0", [lanes[0]!], /approval_naive lane did not finish/],
+    ["1.7.0", [lanes[0]!, { tool: "approval_naive", state: "failed", error: "boom" }], /approval_naive lane failed: boom/],
+    ["1.7.0", [lanes[0]!, { tool: "approval_naive", state: "done", stdout: "not json" }], /approval_naive lane printed no lane result/],
+    ["1.7.0", [lanes[0]!, { tool: "approval_naive", state: "done", stdout: JSON.stringify(laneResult("naive", 1)) }], /approval_naive lane printed no lane result/],
+    [
+      "1.7.0",
+      [lanes[0]!, { tool: "approval_naive", state: "done", stdout: JSON.stringify(notRated("approval_naive", "baseline-failed", "the turn ended as timeout: the turn did not settle within 120 s — see the run directory")) }],
+      /^approval_naive was not rated \(baseline-failed\): the turn ended as timeout: the turn did not settle within 120 s$/,
+    ],
+  ];
+  for (const [installed, l, error] of failures) {
+    const result = verdict(installed, l);
+    assert.equal(result.verdict, "failed", String(error));
+    assert.equal(result.cells, 0);
+    assert.match(result.error ?? "", error);
+  }
 });

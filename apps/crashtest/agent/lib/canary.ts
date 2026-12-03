@@ -99,6 +99,64 @@ export function canaryChanges(reference: ToolSignature[], current: ToolSignature
   return changes;
 }
 
+/**
+ * The canary's result from what its lab shows: `failed` when the zoo did not get `version` or a lane has no result,
+ * else `changed` or `unchanged` against the reference. `cells` counts the reference cells compared.
+ */
+export function canaryVerdict(o: {
+  version: string;
+  installed: string | null;
+  lanes: { tool: string; state: string; stdout?: string; error?: string }[];
+  reference: ToolSignature[];
+}): CanaryResult {
+  const failed = (error: string): CanaryResult => ({ version: o.version, verdict: "failed", cells: 0, changes: [], error });
+  const installed = o.installed?.trim() ?? "";
+  if (installed !== o.version) return failed(`the lab installed eve ${installed === "" ? "(none)" : installed}, not ${o.version}`);
+  const current: ToolSignature[] = [];
+  for (const { tool } of o.reference) {
+    const lane = o.lanes.find((candidate) => candidate.tool === tool);
+    if (lane === undefined || lane.state === "running" || lane.state === "absent") return failed(`the ${tool} lane did not finish in 15 minutes`);
+    if (lane.state !== "done") return failed(`the ${tool} lane failed: ${lane.error ?? lane.state}`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(lane.stdout ?? "");
+    } catch {
+      parsed = null;
+    }
+    const signature = toolSignature(parsed);
+    if (signature === null || signature.tool !== tool) return failed(`the ${tool} lane printed no lane result`);
+    // A tool the engine could not rate says nothing about recovery: the lab could not rate the release.
+    const na = isRecord(parsed) && isRecord(parsed.rating) && isRecord(parsed.rating.na) ? parsed.rating.na : null;
+    if (na !== null) {
+      const detail = typeof na.detail === "string" ? na.detail.split(" — ")[0]!.trim() : "";
+      return failed(`${tool} was not rated (${typeof na.reason === "string" ? na.reason : "unknown"})${detail === "" ? "" : `: ${detail}`}`);
+    }
+    current.push(signature);
+  }
+  const changes = canaryChanges(o.reference, current);
+  const cells = o.reference.reduce((sum, tool) => sum + tool.cells.length, 0);
+  return { version: o.version, verdict: changes.length === 0 ? "unchanged" : "changed", cells, changes };
+}
+
+/**
+ * Why a session may not run the canary, or null: only the schedule's session, in the release thread of that version
+ * this profile wrote, may create a canary lab and write the result.
+ */
+export function canaryCallerError(o: {
+  scheduled: boolean;
+  boardThread: string | null;
+  root: { channel: string; text: string; mine: boolean } | null;
+  version: string;
+}): string | null {
+  if (!o.scheduled) return "run_canary runs only in the release canary's scheduled session";
+  if (!isCanaryVersion(o.version)) return `eve version ${JSON.stringify(o.version)} must be major.minor.patch`;
+  if (o.boardThread === null || o.root === null) return `run_canary runs only in a release thread of ${CANARY_CHANNEL}`;
+  if (o.root.channel !== CANARY_CHANNEL || !o.root.mine || o.root.text !== canaryThreadText(o.version)) {
+    return `this thread is not Crashtest's release thread of eve ${o.version}`;
+  }
+  return null;
+}
+
 export function canaryThreadText(version: string): string {
   return `eve ${version} published`;
 }

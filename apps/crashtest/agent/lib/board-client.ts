@@ -1,8 +1,9 @@
 // The only module that calls the Vercel Board, always as the `crashtest` profile (the one the board extension uses,
 // so the claiming watch takes these tasks as its own). Tasks are found only among those this profile made: anyone who
 // can post in the channel can make a task with the same labels.
-import { board, createTasksInChunks, type TaskBatches, type TaskInBatch } from "@vercel/board";
+import { board, BoardError, createTasksInChunks, type TaskBatches, type TaskInBatch } from "@vercel/board";
 import { batchId, isAuditId, laneChannel, workerTaskError } from "./board.ts";
+import { CANARY_CHANNEL, canaryThreadText, isCanaryVersion } from "./canary.ts";
 
 const team = () => board().as("crashtest");
 
@@ -55,4 +56,38 @@ export async function taskReplies(id: string): Promise<{ text: string; mine: boo
   const me = await team().me();
   const thread = await team().thread(id);
   return thread.replies.filter((reply) => !reply.deleted).map((reply) => ({ text: reply.text, mine: reply.by.actor === me.actor }));
+}
+
+/** What the release canary reads of the board: who this profile is, a channel's threads, and one thread. */
+type ThreadReader = Pick<ReturnType<typeof team>, "me" | "threads" | "thread">;
+
+/**
+ * The release threads this profile wrote, one per eve version the canary has seen: roots in `crashtest/releases`
+ * whose text is exactly `eve <v> published`. Anyone who can post in the channel can write a root like it, so only this
+ * profile's count. One page of 500 threads holds years of releases.
+ */
+export async function releaseThreads(client: ThreadReader = team()): Promise<{ id: string; version: string }[]> {
+  const me = await client.me();
+  const page = await client.threads({ channel: CANARY_CHANNEL, limit: 500 });
+  const found: { id: string; version: string }[] = [];
+  for (const { message } of page.threads) {
+    if (message.deleted || message.channel !== CANARY_CHANNEL || message.by.actor !== me.actor) continue;
+    const version = /^eve (\S+) published$/.exec(message.text)?.[1];
+    if (version === undefined || !isCanaryVersion(version) || canaryThreadText(version) !== message.text) continue;
+    found.push({ id: message.id, version });
+  }
+  return found;
+}
+
+/** A thread's root: its channel, its text, and whether this profile wrote it; null when the board has no such thread. */
+export async function threadRoot(id: string, client: ThreadReader = team()): Promise<{ channel: string; text: string; mine: boolean } | null> {
+  let root;
+  try {
+    root = (await client.thread(id, { limit: 1 })).message;
+  } catch (err) {
+    if (err instanceof BoardError && err.status === 404) return null;
+    throw err;
+  }
+  const me = await client.me();
+  return { channel: root.channel, text: root.text, mine: !root.deleted && root.by.actor === me.actor };
 }
