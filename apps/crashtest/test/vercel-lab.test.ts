@@ -74,8 +74,15 @@ test("a lab whose tagged clone is missing is a LabCloneError", async () => {
   assert.equal(runs.length, 1);
 });
 
-test("create tags the sandbox with its clone directory", () => {
-  const spec = { name: "ct-a0123456789ab", gitUrl: "https://github.com/ruizemanuel/crashtest.git", revision: null, networkPolicy: LAB_INSTALL_POLICY, cloneDir: "crashtest" };
+test("create tags the sandbox with its clone, owner and repository", () => {
+  const spec = {
+    name: "ct-a0123456789ab",
+    gitUrl: "https://github.com/ruizemanuel/crashtest.git",
+    revision: null,
+    networkPolicy: LAB_INSTALL_POLICY,
+    cloneDir: "crashtest",
+    tags: { owner: "ruizemanuel", repo: "crashtest" },
+  };
   const expected = {
     name: "ct-a0123456789ab",
     source: { type: "git", url: "https://github.com/ruizemanuel/crashtest.git", depth: 1 },
@@ -84,9 +91,11 @@ test("create tags the sandbox with its clone directory", () => {
     timeout: LAB_TIMEOUT_MS,
     persistent: true,
     networkPolicy: LAB_INSTALL_POLICY,
-    tags: { clone: "crashtest" },
+    tags: { clone: "crashtest", owner: "ruizemanuel", repo: "crashtest" },
   };
   assert.deepEqual(sandboxCreateParams(spec), expected);
+  // The clone tag is the agent's own: a tag of the same name in `tags` never replaces it.
+  assert.equal(sandboxCreateParams({ ...spec, tags: { clone: "other" } }).tags.clone, "crashtest");
   assert.deepEqual(sandboxCreateParams({ ...spec, revision: "abc1234" }), { ...expected, source: { ...expected.source, revision: "abc1234" } });
 });
 

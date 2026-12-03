@@ -36,7 +36,7 @@ export function cloneLookup(dir: string): string {
   return `cd "$HOME"/${shellQuote(dir)} && [ -d .git ] && pwd`;
 }
 
-/** What `Sandbox.create` gets for a lab, including the clone tag. */
+/** What `Sandbox.create` gets for a lab: its own tags, then the clone tag, which nothing else can replace. */
 export function sandboxCreateParams(spec: LabCreate) {
   return {
     name: spec.name,
@@ -46,7 +46,7 @@ export function sandboxCreateParams(spec: LabCreate) {
     timeout: LAB_TIMEOUT_MS,
     persistent: true,
     networkPolicy: spec.networkPolicy,
-    tags: { [CLONE_TAG]: spec.cloneDir },
+    tags: { ...spec.tags, [CLONE_TAG]: spec.cloneDir },
   };
 }
 

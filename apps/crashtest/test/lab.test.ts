@@ -5,6 +5,7 @@ import {
   cloneDirOf,
   crashtestCommand,
   ensureLab,
+  labTags,
   jobStatus,
   LAB_INSTALL_POLICY,
   laneSlots,
@@ -107,7 +108,14 @@ test("ensureLab twice creates one sandbox and starts setup once", async () => {
 
   assert.equal(box1, box2);
   assert.deepEqual(client.creates, [
-    { name: "ct-a0123456789ab", gitUrl: "https://github.com/ruizemanuel/crashtest.git", revision: null, networkPolicy: LAB_INSTALL_POLICY, cloneDir: "crashtest" },
+    {
+      name: "ct-a0123456789ab",
+      gitUrl: "https://github.com/ruizemanuel/crashtest.git",
+      revision: null,
+      networkPolicy: LAB_INSTALL_POLICY,
+      cloneDir: "crashtest",
+      tags: { owner: "ruizemanuel", repo: "crashtest" },
+    },
   ]);
   assert.equal(cloneDirOf("o/b.js"), "b.js");
   const box = client.boxes.get("ct-a0123456789ab")!;
@@ -370,4 +378,8 @@ test("a retry job is sealed and uses its own config", async () => {
   }
   assert.equal(box.files.has(".ct/jobs/lane-y-r1.started"), false);
   assert.equal(box.files.has(".ct/config-y-r1.json"), false);
+});
+
+test("labTags lowercases the owner and the repository name", () => {
+  assert.deepEqual(labTags("Acme/Agent.JS"), { owner: "acme", repo: "agent.js" });
 });

@@ -33,16 +33,28 @@ export function auditTarget(
   };
 }
 
-/** The planned tools to run, in plan order: all of them, or the requested ones. Unknown names and more than 8 are refused. */
-export function selectTools(planned: string[], requested: string[] | undefined): string[] {
+/**
+ * The planned tools to run, in plan order: all of them, or the requested ones. Unknown names and more than `max` are
+ * refused, except that with `trim` (a public audit) an unnamed plan longer than `max` runs its first `max` tools and
+ * names the rest in `leftOut`.
+ */
+export function selectTools(
+  planned: string[],
+  requested: string[] | undefined,
+  limit: { max: number; trim: boolean } = { max: MAX_TOOLS, trim: false },
+): { tools: string[]; leftOut: string[] } {
   let tools = planned;
-  if (requested !== undefined && requested.length > 0) {
+  const named = requested !== undefined && requested.length > 0;
+  if (named) {
     const unknown = requested.filter((name) => !planned.includes(name));
     if (unknown.length > 0) throw new LabInputError(`not in the plan: ${unknown.join(", ")}; the planned tools are ${planned.join(", ")}`);
     tools = planned.filter((name) => requested.includes(name));
   }
-  if (tools.length > MAX_TOOLS) throw new LabInputError(`at most 8 tools per audit; pick up to 8 of ${tools.join(", ")}`);
-  return tools;
+  if (tools.length > limit.max) {
+    if (limit.trim && !named) return { tools: tools.slice(0, limit.max), leftOut: tools.slice(limit.max) };
+    throw new LabInputError(`at most ${limit.max} tools per audit; pick up to ${limit.max} of ${tools.join(", ")}`);
+  }
+  return { tools, leftOut: [] };
 }
 
 /** The subset of the engine's `LaneResult` that the agent reads. */

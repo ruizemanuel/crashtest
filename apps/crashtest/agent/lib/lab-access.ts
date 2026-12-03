@@ -12,6 +12,8 @@ export interface SavedPlan {
   eve: string;
   /** The full commit SHA of the clone. */
   commit: string;
+  /** The planned tools a public audit left out, beyond its tool limit; absent in plans saved before the cap. */
+  leftOut?: string[];
 }
 
 const AUDIT_ID = /^a[0-9a-f]{12}$/;

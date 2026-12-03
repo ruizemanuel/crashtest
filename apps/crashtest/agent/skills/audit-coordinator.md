@@ -22,6 +22,8 @@ lab, installs the repository's dependencies, seals the lab from the network and 
 
 - On `error`, reply with the error in one or two sentences and stop. Do not call `plan_audit` again in this turn.
 - Keep `auditId`, `tools`, `eve`, `commit` and `lanes` from its result.
+- An error about Crashtest's shared lab time, a repository's daily audits or the number of tools of a public audit
+  is a limit, not a failure: reply with it as it is, including its local command, and stop.
 
 ## 3. Lanes
 
@@ -47,14 +49,16 @@ A message that says the lanes of an audit are done (it comes from Crashtest's bo
 
 - The runs are `runs` from `aggregate_report`, and the failed lanes are its `failedLanes`.
 - On GitHub (the session has a GitHub context), the report Markdown is posted for you as a separate comment. Reply
-  in at most three lines, plus one per failed lane:
+  in at most three lines, plus one for `leftOut` and one per failed lane:
   1. the agent rating with `coverage` copied as returned: `Agent rating: <stars>/5 (<coverage>).`, such as
      `Agent rating: 1/5 (5 of 6 planned tools evaluated).`, or `Agent rating: not evaluated (<coverage>).` when
      `agent.stars` is null.
   2. `In lab: <runs> runs, eve <eve>, commit <commit>.`, with the `eve` and `commit` that `aggregate_report` returned.
   3. when `belowFour` is not empty: an offer to prepare a fix for those tools, answered with a mention of the bot
      and the word `fix`.
-  4. for each entry of `failedLanes`, one line: `` `<tool>`: the lane failed (<error>). ``
+  4. when `leftOut` is not empty: `Public audits run at most <n> tools; not run: <names>. Ask for them by name in a
+     new audit.`, where `<n>` is the number of tools that ran and `<names>` the `leftOut` tools in backticks.
+  5. for each entry of `failedLanes`, one line: `` `<tool>`: the lane failed (<error>). ``
 - Outside GitHub, first give the `markdown` exactly as returned, then the same lines.
 
 ### A lane's question (board mode)

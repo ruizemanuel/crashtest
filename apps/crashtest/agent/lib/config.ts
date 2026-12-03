@@ -8,7 +8,7 @@ export function engineRef(env: Record<string, string | undefined> = process.env)
   return ref;
 }
 
-/** The repo owners whose repos may be audited, from `CRASHTEST_ALLOWED_OWNERS`; empty means nobody. */
+/** The repo owners whose repos may be audited, from `CRASHTEST_ALLOWED_OWNERS`; `*` means any owner, empty means nobody. */
 export function allowedOwners(env: Record<string, string | undefined> = process.env): string[] {
   return (env.CRASHTEST_ALLOWED_OWNERS ?? "")
     .split(",")

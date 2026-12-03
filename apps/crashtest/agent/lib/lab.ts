@@ -25,6 +25,8 @@ export interface LabCreate {
   networkPolicy: { allow: string[] };
   /** The directory of the sandbox's home that the git source is cloned into: the repository's name. */
   cloneDir: string;
+  /** Tags the lab carries besides its clone tag: an audit lab's owner and repository, which the cap counts by. */
+  tags: Record<string, string>;
 }
 
 export interface LabClient {
@@ -82,6 +84,12 @@ export function validateRef(ref: string): string {
 
 export function validateRepository(repository: string): string {
   return checked("repository", repository, REPOSITORY, !repository.split("/").some((part) => part === "." || part === ".."));
+}
+
+/** The tags of an audit lab of `owner/repo`: both lowercase, as GitHub ignores case. */
+export function labTags(repository: string): { owner: string; repo: string } {
+  const [owner = "", repo = ""] = repository.toLowerCase().split("/");
+  return { owner, repo };
 }
 
 /** The directory a git source of `owner/repo` is cloned into. */
@@ -178,6 +186,7 @@ export async function ensureLab(client: LabClient, spec: LabSpec): Promise<LabBo
       revision: spec.ref,
       networkPolicy: LAB_INSTALL_POLICY,
       cloneDir: cloneDirOf(spec.repository),
+      tags: labTags(spec.repository),
     }));
   // `.ct/` stays out of git, so the report does not see the clone as dirty.
   await box.writeText(".git/info/exclude", "/.ct/\n");

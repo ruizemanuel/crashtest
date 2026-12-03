@@ -10,7 +10,7 @@ const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 export function gateDecision(c: { mentioned: boolean; senderType: string; owner: string; allowed: string[]; permission: string | null }): { start: boolean; reason: string } {
   if (!c.mentioned) return { start: false, reason: "no mention" };
   if (c.senderType !== "User") return { start: false, reason: "sender is not a user" };
-  if (!c.allowed.includes(c.owner.toLowerCase())) return { start: false, reason: "owner not allowed" };
+  if (!c.allowed.includes("*") && !c.allowed.includes(c.owner.toLowerCase())) return { start: false, reason: "owner not allowed" };
   if (c.permission === null || !WRITE_PERMISSIONS.has(c.permission)) return { start: false, reason: "no write permission" };
   return { start: true, reason: "start" };
 }

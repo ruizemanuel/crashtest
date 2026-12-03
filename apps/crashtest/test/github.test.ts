@@ -32,6 +32,7 @@ test("gateDecision", () => {
     ["an organization", { senderType: "Organization" }, false, "sender is not a user"],
     ["owner outside the list", { owner: "someone" }, false, "owner not allowed"],
     ["an empty list", { allowed: [] }, false, "owner not allowed"],
+    ["any owner with *", { allowed: ["*"], owner: "someone" }, true, "start"],
     ["read", { permission: "read" }, false, "no write permission"],
     ["triage", { permission: "triage" }, false, "no write permission"],
     ["no permission", { permission: null }, false, "no write permission"],

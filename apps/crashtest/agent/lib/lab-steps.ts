@@ -18,17 +18,23 @@ async function savedPlan(box: LabBox): Promise<SavedPlan | null> {
 /** At most this many tools per fix request. */
 const MAX_FIX_TOOLS = 3;
 
+/**
+ * Starts an audit: its spec, the cap check (before any lab exists; an audit whose lab exists is not measured again),
+ * then its lab. `maxTools` is what the audit may run: 8, or the public limit.
+ */
 export async function beginAudit(o: {
   sessionId: string;
   turnId: string;
   attributes: Record<string, unknown>;
   input: { repository?: string; ref?: string; appDir?: string };
-}): Promise<{ ok: true; auditId: string } | Failure> {
+  requestedTools: number;
+}): Promise<{ ok: true; auditId: string; maxTools: number } | Failure> {
   "use step";
   const { auditTarget, labSetupError } = await import("./audit.ts");
+  const { capSettings, checkCap } = await import("./cap.ts");
   const { engineRef } = await import("./config.ts");
-  const { auditIdOf, ensureLab } = await import("./lab.ts");
-  const { vercelLabClient } = await import("./vercel-lab.ts");
+  const { auditIdOf, ensureLab, labName } = await import("./lab.ts");
+  const { labUsage, vercelLabClient } = await import("./vercel-lab.ts");
   let spec: LabSpec;
   try {
     const target = auditTarget(o.input, { attributes: o.attributes });
@@ -37,12 +43,25 @@ export async function beginAudit(o: {
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
+  const client = vercelLabClient();
+  let maxTools: number;
   try {
-    await ensureLab(vercelLabClient(), spec);
+    const cap = await checkCap({
+      repository: spec.repository,
+      appDir: spec.appDir,
+      requestedTools: o.requestedTools,
+      labExists: (await client.find(labName(spec.auditId))) !== null,
+      now: Date.now(),
+      settings: capSettings(process.env),
+      usage: (since) => labUsage(since),
+    });
+    if (!cap.ok) return { ok: false, error: cap.message };
+    maxTools = cap.maxTools;
+    await ensureLab(client, spec);
   } catch (err) {
     return { ok: false, error: labSetupError(spec.repository, err) };
   }
-  return { ok: true, auditId: spec.auditId };
+  return { ok: true, auditId: spec.auditId, maxTools };
 }
 
 /** A job's state; a failed job carries the line of its stderr that says why. */
@@ -70,27 +89,41 @@ export async function finishPlan(
   auditId: string,
   requested: string[] | undefined,
   auth: { authenticator?: string; attributes?: Record<string, unknown> } | undefined,
+  maxTools: number,
 ): Promise<
-  | { ok: true; auditId: string; repository: string; commit: string; appDir: string; eve: string; tools: string[]; skipped: { name: string; reason: string }[]; estimatedMinutes: number; lanes: "board" | "serial" }
+  | {
+      ok: true;
+      auditId: string;
+      repository: string;
+      commit: string;
+      appDir: string;
+      eve: string;
+      tools: string[];
+      leftOut: string[];
+      skipped: { name: string; reason: string }[];
+      estimatedMinutes: number;
+      lanes: "board" | "serial";
+    }
   | Failure
 > {
   "use step";
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
   const { jobStatus } = await import("./lab.ts");
-  const { selectTools } = await import("./audit.ts");
+  const { MAX_TOOLS, selectTools } = await import("./audit.ts");
   const { lanesMode } = await import("./board.ts");
   const status = await jobStatus(lab.box, "plan");
   const plan = JSON.parse(status.stdout ?? "") as { eve: { version: string }; tools: { name: string }[]; skipped: { name: string; reason: string }[] };
   const planned = plan.tools.map((tool) => tool.name);
   let tools: string[];
+  let leftOut: string[];
   try {
-    tools = selectTools(planned, requested);
+    ({ tools, leftOut } = selectTools(planned, requested, { max: maxTools, trim: maxTools < MAX_TOOLS }));
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
   const commit = ((await lab.box.readText(".ct/commit")) ?? "").trim();
-  const saved: SavedPlan = { tools, planned, skipped: plan.skipped, eve: plan.eve.version, commit };
+  const saved: SavedPlan = { tools, planned, skipped: plan.skipped, eve: plan.eve.version, commit, leftOut };
   await lab.box.writeText(".ct/plan.json", `${JSON.stringify(saved, null, 2)}\n`);
   return {
     ok: true,
@@ -100,6 +133,7 @@ export async function finishPlan(
     appDir: lab.spec.appDir,
     eve: plan.eve.version,
     tools,
+    leftOut,
     skipped: plan.skipped,
     // One lane is six cells of about 15 s each, before confirmation runs.
     estimatedMinutes: Math.max(1, Math.ceil((tools.length * 6 * 15) / 60)),
@@ -212,6 +246,7 @@ export async function readReport(auditId: string): Promise<
       failedLanes: { tool: string; error: string }[];
       eve: string;
       commit: string;
+      leftOut: string[];
     }
   | Failure
 > {
@@ -242,6 +277,7 @@ export async function readReport(auditId: string): Promise<
     failedLanes: failedLanesOf(tools, states),
     eve: plan?.eve ?? "",
     commit: (plan?.commit ?? "").slice(0, 7),
+    leftOut: plan?.leftOut ?? [],
   };
 }
 

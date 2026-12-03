@@ -31,13 +31,13 @@ test("auditTarget requires a repository off GitHub and defaults appDir to .", ()
 
 test("selectTools keeps plan order, refuses unknown names and more than 8", () => {
   const planned = ["a", "b", "c", "d"];
-  assert.deepEqual(selectTools(planned, undefined), planned);
-  assert.deepEqual(selectTools(planned, []), planned);
-  assert.deepEqual(selectTools(planned, ["c", "a"]), ["a", "c"]);
+  assert.deepEqual(selectTools(planned, undefined), { tools: planned, leftOut: [] });
+  assert.deepEqual(selectTools(planned, []), { tools: planned, leftOut: [] });
+  assert.deepEqual(selectTools(planned, ["c", "a"]), { tools: ["a", "c"], leftOut: [] });
   assert.throws(() => selectTools(planned, ["a", "zz"]), (err: unknown) => err instanceof LabInputError && /zz/.test(err.message) && /a, b, c, d/.test(err.message));
   const nine = Array.from({ length: 9 }, (_, i) => `t${i}`);
   assert.throws(() => selectTools(nine, undefined), (err: unknown) => err instanceof LabInputError && /at most 8 tools per audit/.test(err.message));
-  assert.deepEqual(selectTools(nine, nine.slice(0, 8)), nine.slice(0, 8));
+  assert.deepEqual(selectTools(nine, nine.slice(0, 8)), { tools: nine.slice(0, 8), leftOut: [] });
 });
 
 test("laneSummary keeps stars, na reason, summary and runs", () => {
@@ -113,4 +113,16 @@ test("reportRuns reads the runs the report counted", () => {
   assert.equal(reportRuns({ lab: { cells: 37 } }), 37);
   assert.equal(reportRuns({}), 0);
   assert.equal(reportRuns(null), 0);
+});
+
+test("selectTools trims a long plan to the public limit and names the rest", () => {
+  const planned = ["t1", "t2", "t3", "t4", "t5", "t6"];
+  assert.deepEqual(selectTools(planned, undefined, { max: 4, trim: true }), { tools: ["t1", "t2", "t3", "t4"], leftOut: ["t5", "t6"] });
+  assert.deepEqual(selectTools(planned, ["t6", "t2"], { max: 4, trim: true }), { tools: ["t2", "t6"], leftOut: [] });
+  assert.throws(() => selectTools(planned, ["t1", "t2", "t3", "t4", "t5"], { max: 4, trim: true }), (err: unknown) => err instanceof LabInputError && /at most 4 tools per audit/.test(err.message));
+});
+
+test("selectTools keeps refusing more than 8 for uncapped owners", () => {
+  const nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+  assert.throws(() => selectTools(nine, undefined, { max: 8, trim: false }), (err: unknown) => err instanceof LabInputError && /at most 8 tools per audit/.test(err.message));
 });
