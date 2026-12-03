@@ -9,10 +9,12 @@ Summary (2026-12-03; branch `m4-ops`; eve 1.5.0, `@eve/board` 0.2.0, `@vercel/bo
 - **Public audits are capped before they create a lab.** At most 4 tools, 2 audits per repository in 24 hours, and
   no audit once a budget is spent. When the usage cannot be read, public audits are refused. The owners in
   `CRASHTEST_UNCAPPED_OWNERS` are never measured and never spend the public budget. `CRASHTEST_ALLOWED_OWNERS=*`
-  opens the App to any owner.
-- **A daily canary rates each new eve release against eve 1.5.0.** Its first real target, eve 1.7.0, cannot be rated
-  in a sealed lab. Its `eve dev` installs `just-bash` from the network. With `just-bash` installed beforehand, the
-  baselines pass, but every resumed turn fails with `Session stream unavailable`.
+  opens the App to any owner. On Vercel, with the public budget at 0, an audit request got the limit message and no
+  lab was created.
+- **A daily canary rates each new eve release against eve 1.5.0.** On Vercel, eve 1.6.0 and 1.6.1 came out
+  unchanged, at under 4 minutes of Active CPU each. eve 1.7.0 cannot be rated in a sealed lab. Its `eve dev` installs
+  `just-bash` from the network. With `just-bash` installed beforehand, the baselines pass, but every resumed turn
+  fails with `Session stream unavailable`.
 - **Crashtest runs in any repository's CI** through a reusable workflow, and the fix pull requests carry the job
   that calls it.
 - **An `eve eval` suite pins the coordinator's behavior over stubbed tools:**
@@ -37,8 +39,8 @@ come from that scale:
 
 - 120 minutes holds about ten labs the size of the largest one, for the public;
 - 240 minutes leaves an hour of the plan's 300 unused;
-- a lab with no CPU figure, or one still running (which may report only part of its CPU), counts as at least 8
-  minutes, so audits that start together cannot all pass against the same budget.
+- a lab with no CPU figure, or one still running, counts as at least 8 minutes, so audits that start together cannot
+  all pass against the same budget. A running lab reports 0 until it stops ([Live on Vercel](#live-on-vercel)).
 
 `vercel billing usage` is unavailable on Hobby ("no active subscription"), so the dashboard's own figure has not been
 checked against the sum.
@@ -96,7 +98,8 @@ published at 04:39 UTC on 2026-12-03, was installed the same day.
 | 1.7.0 | 15.9 s, 10.2 s CPU | not rated, 4:02 | not rated, 4:02 | failed |
 
 The CPU figures come from `time -v`, which counts only reaped children, so they understate the work. A canary run of
-eve 1.5.0 used about two minutes of process CPU. Its Active CPU on Vercel is measured on the first live run.
+eve 1.5.0 used about two minutes of process CPU. On Vercel, a canary of eve 1.6.x used 3.3 to 3.7 minutes of Active
+CPU ([Live on Vercel](#live-on-vercel)).
 
 On eve 1.7.0, both baselines time out ("the turn did not settle within 120 s"). Inside the container, eve 1.7.0's
 `eve dev` prepares the development sandbox and installs `just-bash` with `pnpm add -D` (lock timeout 600 s), which
@@ -143,6 +146,9 @@ The job fails when the agent rating is below the bar or not evaluated, or on an 
 calls it on the zoo's `opkey_guard` (5 stars) with the engine of the commit under test. The body of every fix pull
 request ends with the job that keeps the new rating, filled in with the audited app's directory.
 
+Its first run, in the CI of pull request #20, took 64 s: `opkey_guard` got 5 stars over 6 cells on eve 1.5.0. The
+report was in the job summary and `.crashtest/` in the `crashtest` artifact.
+
 ## The eval suite
 
 `apps/crashtest/evals/` holds four cases. Each sends HTTP messages to a local `eve dev` with stubbed tools shaped
@@ -162,6 +168,48 @@ error, so no eval can reach a real lab.
 
 On Haiku 5.5, the run passed 4 of 4 cases with 22 gates in 26.8 s (44 s with the server start), for about US$0.01.
 
+## Live on Vercel
+
+On 2026-12-03, after this batch was merged, the agent was deployed with these settings:
+
+- `CRASHTEST_UNCAPPED_OWNERS=ruizemanuel`;
+- `CRASHTEST_CANARY_ISSUE` set to the pinned issue #21;
+- no CPU variable, so the budgets are the defaults of 120 and 240 minutes.
+
+### The canary
+
+`vercel schedules invoke eve.eve-release-watch` ran at 21:05 UTC. It opened three threads in `crashtest/releases`,
+for eve 1.6.0, 1.6.1 and 1.7.0, and the board grants already covered that channel. Each thread got exactly one reply,
+written by the code, and issue #21 got three comments:
+
+| eve | Verdict | Comment, after the invoke | Active CPU |
+| --- | --- | --- | --- |
+| 1.6.0 | unchanged (8 cells) | 3 min 34 s | 3.73 min |
+| 1.6.1 | unchanged (8 cells) | 3 min 21 s | 3.29 min |
+| 1.7.0 | failed: `naive` not rated, its baseline turn did not settle within 120 s | 8 min 45 s | 0.80 min |
+
+eve 1.7.0 fails in the lab as it did in Docker. The three labs used 7.82 minutes together, which put the project at
+37.68 minutes in 30 days.
+
+While the labs ran, `Sandbox.list` reported a `totalActiveCpuDurationMs` of 0 for each one, polled every 45 s. The
+figure appeared only once a lab had stopped. That is the case the 8-minute floor covers: without the floor, labs that
+run at the same time would count as free.
+
+### The cap
+
+The agent was redeployed with `CRASHTEST_UNCAPPED_OWNERS` unset and `CRASHTEST_PUBLIC_CPU_MIN=0`. A budget of 0 is
+spent even when no public minute has been used. `@eve-crashtest audit examples/acme-support` in issue #22 got this
+reply 14 s later:
+
+> Crashtest's shared lab time for public audits is used up for now, so I could not start the audit. It frees up as
+> audits older than 30 days age out. To run it on your machine instead, use:
+> `npx eve-crashtest run --app examples/acme-support`
+
+No sandbox was created: the listing and `scripts/lab-usage.ts` were unchanged. Both variables were then restored and
+the agent redeployed.
+
+The canary sessions and the refusal cost about US$0.004 of AI Gateway spend.
+
 ## Open
 
 - **The dashboard's Active CPU.** The budgets assume the dashboard counts what `totalActiveCpuDurationMs` sums. If
@@ -171,5 +219,4 @@ On Haiku 5.5, the run passed 4 of 4 cases with 22 gates in 26.8 s (44 s with the
   rates nothing.
 - **A release thread whose session dies before replying counts as seen.** The schedule never retries that version.
   Whether deleting the thread lets a later run open it again, given the send's idempotency key, is not checked.
-- **The canary's Active CPU per version on Vercel** and the reusable workflow's first run are measured in the live
-  check and the pull request's CI.
+- **The refusal's local command** names `npx eve-crashtest`, which works once the package is on npm.
