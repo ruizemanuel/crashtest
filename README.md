@@ -42,3 +42,6 @@ The job installs the repository by the lockfile at its root (pnpm, npm, yarn or 
 `.crashtest/` directory (report, badge and each crash run's logs) is uploaded as the `crashtest` artifact for 7 days.
 The ratings describe the lab run on the runner, not production. The fix pull requests that the agent opens carry
 this snippet with the audited app's directory.
+
+The engine is tested on eve 1.5.0. On eve 1.7 it cannot rate an app yet, so the job ends with the agent not
+evaluated; the [ops findings](docs/findings/m4-ops.md#the-release-canary) say why.

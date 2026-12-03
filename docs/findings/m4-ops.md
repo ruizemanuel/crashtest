@@ -70,11 +70,11 @@ The refusals carry no account figures. Each says which limit was hit and how to 
 
 ### What it compares
 
-The zoo's `naive` and `approval_naive` run in a `cn-<version>` lab. The lab clones this repository at the engine
-commit, installs the engine and the zoo, and replaces the zoo's eve with the release. It then records the installed
-version, seals the lab and runs the two lanes one after the other, as the reference was measured. The result compares each tool's stars and each
-crash cell's kind, recovery and outcome with a reference. That reference is generated from two identical eve 1.5.0
-runs (`scripts/canary-reference.ts`, 8 cells):
+The zoo's `naive` and `approval_naive` run in a canary lab named after the release (`cn-eve-1-7-0` for eve 1.7.0).
+The lab clones this repository at the engine commit, installs the engine and the zoo, and replaces the zoo's eve with
+the release. It then records the installed version, seals the lab and runs the two lanes one after the other, as the
+reference was measured. The result compares each tool's stars and each crash cell's kind, recovery and outcome with a
+reference. That reference is generated from two identical eve 1.5.0 runs (`scripts/canary-reference.ts`, 8 cells):
 
 - `naive`: 1 star, every cell a duplicate;
 - `approval_naive`: 2 stars, the fast cells duplicated and the slow and post-settle cells clean, ending as abandoned.
