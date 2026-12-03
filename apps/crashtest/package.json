@@ -7,7 +7,8 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "eval": "eve eval"
   },
   "dependencies": {
     "@eve/board": "0.2.0",
