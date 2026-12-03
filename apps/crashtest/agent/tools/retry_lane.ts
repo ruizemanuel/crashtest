@@ -1,7 +1,6 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { boardThreadOf } from "../lib/board.ts";
 import { jobState, laneResult, startRetryJob } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
@@ -16,7 +15,7 @@ export default defineWorkflowTool({
   }),
   async execute({ auditId, tool, config }, ctx) {
     "use workflow";
-    const started = await startRetryJob(auditId, tool, config, boardThreadOf(ctx.channel.metadata));
+    const started = await startRetryJob(auditId, tool, config, ctx.channel.metadata);
     if (!started.ok) return { error: started.error };
     let lane = await jobState(auditId, started.job);
     for (let i = 0; i < 60 && "state" in lane && lane.state === "running"; i += 1) {

@@ -128,12 +128,14 @@ export async function startLaneJob(auditId: string, tool: string): Promise<{ ok:
 
 /**
  * Starts a retry of a tool's lane with the worker's config, which may change only what makes the baseline run. Only
- * the worker of the lane's own task may start one: a lane has two retries.
+ * the worker of the lane's own task may start one: a lane has two retries. The caller passes its channel's metadata
+ * as it is: board.ts loads lab.ts, which uses Node APIs, so only a step may import it.
  */
-export async function startRetryJob(auditId: string, tool: string, config: string, boardThread: string | null): Promise<{ ok: true; job: string; attempt: 1 | 2 } | Failure> {
+export async function startRetryJob(auditId: string, tool: string, config: string, channelMetadata: unknown): Promise<{ ok: true; job: string; attempt: 1 | 2 } | Failure> {
   "use step";
+  const { boardThreadOf } = await import("./board.ts");
   const { workerTask } = await import("./board-client.ts");
-  const task = await workerTask(auditId, "lane", tool, boardThread);
+  const task = await workerTask(auditId, "lane", tool, boardThreadOf(channelMetadata));
   if ("error" in task) return { ok: false, error: task.error };
   const lab = await labOf(auditId);
   if ("ok" in lab) return lab;
