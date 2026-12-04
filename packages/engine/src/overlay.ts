@@ -35,25 +35,16 @@ export default defineAgent({
 ${AGENT_SHIM_MODEL}`;
 
 /**
- * Lets the driver call the HTTP channel without credentials and gives the session the identity a tool checks
- * (`CT_SESSION_AUTH`, set per cell from `crashtest.config.json`). An original channel stays next to it.
+ * Lets the driver call the HTTP channel without credentials (eve's local check under `eve dev`, the cell's lab token
+ * under `eve start`; see templates/lab-auth.ts) and gives the session the identity a tool checks (`CT_SESSION_AUTH`,
+ * set per cell from `crashtest.config.json`). An original channel stays next to it.
  */
 const CHANNEL_SHIM = `${GENERATED_HEADER}import { eveChannel } from "eve/channels/eve";
 import { localDev } from "eve/channels/auth";
+import { labAuth } from "../crashtest_lab_auth.ctgen.spec";
 
-const local = localDev();
-
-/** Local callers only; a session gets the identity crashtest.config.json sets for the tool, else eve's local caller. */
-export default eveChannel({
-  auth: [
-    async (request) => {
-      const caller = await local(request);
-      if (!caller) return null;
-      const configured = process.env.CT_SESSION_AUTH;
-      return configured ? JSON.parse(configured) : caller;
-    },
-  ],
-});
+/** eve's local callers under eve dev, or the engine's lab token under eve start; see crashtest_lab_auth. */
+export default eveChannel({ auth: [labAuth(localDev())] });
 `;
 
 /**
@@ -70,6 +61,7 @@ export function applyOverlay(labDir: string): { agentShimmed: boolean; channelSh
   writeIfChanged(join(agentDir, "agent.ts"), agentShimmed ? AGENT_SHIM : AGENT_SHIM_WITHOUT_ORIGINAL);
 
   copyIfChanged(templatePath("responder.ts"), join(agentDir, "crashtest_responder.ctgen.spec.ts"));
+  copyIfChanged(templatePath("lab-auth.ts"), join(agentDir, "crashtest_lab_auth.ctgen.spec.ts"));
   copyIfChanged(templatePath("probe-hook.ts"), join(agentDir, "hooks", "crashtest_probe.ts"));
 
   // eve discovers an authored module with any of these extensions, so every `eve<ext>` has to give way to the lab
