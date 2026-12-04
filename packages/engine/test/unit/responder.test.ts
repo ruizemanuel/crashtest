@@ -176,6 +176,45 @@ test("completed-but-lost note -> no retry", (t) => {
   assert.throws(() => state(runDir), { code: "ENOENT" });
 });
 
+/** What eve 1.7.0 under eve start returns as an interrupted approved call's own result (seen in a zoo17 lane). */
+const UNCERTAIN_RESULT = "The step running this call was interrupted. The call may or may not have taken effect.";
+
+test("retryUncertainResult: eve's uncertain text as the call's result -> one fresh retry, then done", (t) => {
+  const runDir = lab(t, script("stable", { retryUncertainResult: true }));
+  createResponder({ runDir, pid: PID })(request()); // the attempt that was interrupted
+  const respond = createResponder({ runDir, pid: 5151 });
+  const retry = respond(request({ toolResults: [{ name: "notify", output: UNCERTAIN_RESULT }] }));
+  assert.deepEqual(retry, {
+    toolCalls: [
+      { name: "notify", id: "ct-call-2-5151", input: { to: "alice", orderId: "o1", text: "Hi (rewritten 2)" } },
+    ],
+  });
+  assert.deepEqual(state(runDir), { emits: 2, retried: true });
+  const after = request({ toolResults: [{ name: "notify", output: UNCERTAIN_RESULT }, { name: "notify", output: { ok: true } }] });
+  assert.equal(respond(after), "crashtest: done");
+  assert.equal(state(runDir).emits, 2);
+});
+
+test("without retryUncertainResult (eve dev), eve's uncertain text as the call's result -> done", (t) => {
+  const runDir = lab(t, script("stable"));
+  createResponder({ runDir, pid: PID })(request());
+  const respond = createResponder({ runDir, pid: 5151 });
+  assert.equal(respond(request({ toolResults: [{ name: "notify", output: UNCERTAIN_RESULT }] })), "crashtest: done");
+  assert.deepEqual(state(runDir), { emits: 1, retried: false });
+});
+
+test("retryUncertainResult: a lost result or another tool's uncertain result -> no retry", (t) => {
+  const runDir = lab(t, script("stable", { retryUncertainResult: true }));
+  createResponder({ runDir, pid: PID })(request());
+  const respond = createResponder({ runDir, pid: 5151 });
+  const lost = "This call completed, but its result was lost when the step running it was interrupted.";
+  assert.equal(respond(request({ toolResults: [{ name: "notify", output: lost }] })), "crashtest: done");
+  assert.deepEqual(respond(request({ toolResults: [{ name: "notify_all", output: UNCERTAIN_RESULT }] })), {
+    toolCalls: [{ name: "notify", input: { to: "alice", orderId: "o1", text: "Hi" } }],
+  });
+  assert.deepEqual(state(runDir), { emits: 2, retried: false });
+});
+
 test("note about another tool -> normal emission", (t) => {
   const runDir = lab(t, script("stable"));
   const other = INTERRUPTED.replace("- notify ", "- lookup ");

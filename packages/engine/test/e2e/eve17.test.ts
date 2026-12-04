@@ -55,17 +55,17 @@ test("zoo17: opkey_guard rates 5 stars on eve start", E2E, async (t) => {
   assert.equal(result.rating.stars, 5, detail);
 });
 
-// The canary method measured this in Docker on eve 1.5.0, 1.6.1 and 1.7.0 under eve start: every early crash cell is
-// clean and ends abandoned, because eve tells the model and the scripted model does not issue an interrupted approved
-// call again (as in the post-effect-slow cell under eve dev). Under eve dev the same tool rates 2 stars.
-test("zoo17: approval_naive rates 5 stars on eve start", E2E, async (t) => {
+// The canary method measured this in Docker under eve start: in every early crash cell eve marks the approved call
+// abandoned and returns "may or may not have taken effect" as its result, and the scripted model calls again with a
+// new id, so the tool rates 3 stars like `naive`. Under eve dev the same tool rates 2 stars.
+test("zoo17: approval_naive rates 3 stars on eve start, each early crash retried by the model", E2E, async (t) => {
   const { result, detail } = await lane(t, "approval_naive");
-  assert.equal(result.rating.stars, 5, detail);
-  const cells = Object.fromEntries(result.rating.cells.map((cell) => [cell.cellId, [cell.kind, cell.recovery, cell.outcome]]));
+  assert.equal(result.rating.stars, 3, detail);
+  const cells = Object.fromEntries(result.rating.cells.map((cell) => [cell.cellId, [cell.kind, cell.dupClass ?? null, cell.recovery]]));
   assert.deepEqual(cells, {
-    "post-effect-fast-stable": ["clean", "interrupted", "abandoned"],
-    "post-effect-fast-fresh": ["clean", "interrupted", "abandoned"],
-    "post-effect-slow": ["clean", "interrupted", "abandoned"],
-    "post-settle": ["clean", "replayed", "success"],
+    "post-effect-fast-stable": ["dup", "retry", "interrupted"],
+    "post-effect-fast-fresh": ["dup", "retry", "interrupted"],
+    "post-effect-slow": ["dup", "retry", "interrupted"],
+    "post-settle": ["clean", null, "replayed"],
   }, detail);
 });

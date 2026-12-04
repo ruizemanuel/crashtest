@@ -210,6 +210,8 @@ test("runCell under eve start sends the cell's lab token on every request and ke
   assert.ok(seen.headers.every((header) => header === seen.token), JSON.stringify(seen.headers));
   assert.ok(!readFileSync(join(summary.runDir, "summary.json"), "utf8").includes(seen.token!));
   assert.ok(existsSync(join(summary.runDir, "start1.log")));
+  // The scripted model re-issues a call whose own result says it may or may not have taken effect (eve start only).
+  assert.equal(JSON.parse(readFileSync(join(summary.runDir, "script.json"), "utf8")).retryUncertainResult, true);
 });
 
 test("runCell under eve dev sends no token, passes no configured token and keeps the environment as before", async (t) => {
@@ -220,6 +222,7 @@ test("runCell under eve dev sends no token, passes no configured token and keeps
   assert.deepEqual([seen.token, seen.vercel], [null, "1"]);
   assert.ok(seen.headers.length >= 3 && seen.headers.every((header) => header === null), JSON.stringify(seen.headers));
   assert.ok(existsSync(join(summary.runDir, "dev1.log")));
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(summary.runDir, "script.json"), "utf8"))), ["tool", "input", "idMode", "freeTextFields"]);
 });
 
 test("runCell under eve start names eve start and its log when the server exits before it is ready", async (t) => {

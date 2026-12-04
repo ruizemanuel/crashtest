@@ -37,6 +37,8 @@ interface ResponderScript {
   input: Record<string, unknown>;
   idMode: "stable" | "fresh";
   freeTextFields: string[];
+  /** Under eve start only: eve dev runs keep the script they had. */
+  retryUncertainResult?: true;
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -222,7 +224,13 @@ async function driveCell(ctx: CellContext, d: Drive, server: { child: ChildProce
 function prepareRunDir(runDir: string, o: RunCellOptions): string | undefined {
   rmSync(runDir, { recursive: true, force: true, maxRetries: 5 });
   mkdirSync(runDir, { recursive: true });
-  const script: ResponderScript = { tool: o.tool.name, input: o.input, idMode: o.cell.idMode, freeTextFields: o.freeTextFields };
+  const script: ResponderScript = {
+    tool: o.tool.name,
+    input: o.input,
+    idMode: o.cell.idMode,
+    freeTextFields: o.freeTextFields,
+    ...(o.lab.runtime === "start" ? { retryUncertainResult: true as const } : {}),
+  };
   writeFileSync(join(runDir, "script.json"), `${JSON.stringify(script, null, 2)}\n`);
   if (o.config.fixtures === undefined) return undefined;
   const file = join(runDir, "fixtures.json");

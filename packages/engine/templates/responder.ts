@@ -13,6 +13,11 @@ export interface ResponderScript {
   idMode: "stable" | "fresh";
   /** Input keys whose string value a model would word differently on a replay. */
   freeTextFields: string[];
+  /**
+   * Also retry when eve says "may or may not have taken effect" as the call's own result rather than in its note, as
+   * eve start does for an interrupted approved call. Set under eve start only, so eve dev runs keep their verdicts.
+   */
+  retryUncertainResult?: boolean;
 }
 
 interface ResponderState {
@@ -31,6 +36,8 @@ interface ResponderRequest {
 type ResponderResponse = string | { toolCalls: { name: string; input: unknown; id?: string }[] };
 
 const DONE = "crashtest: done";
+/** How eve words a call that was interrupted after it started, in its note or as the call's result. */
+const UNCERTAIN = "may or may not have taken effect";
 const ERROR_CHARS = 500;
 
 function readJson(path: string): unknown {
@@ -53,7 +60,13 @@ function loadScript(runDir: string): ResponderScript {
   ) {
     throw new Error(`crashtest responder: ${join(runDir, "script.json")} is not a valid script`);
   }
-  return { tool: script.tool, input: script.input, idMode: script.idMode, freeTextFields: script.freeTextFields ?? [] };
+  return {
+    tool: script.tool,
+    input: script.input,
+    idMode: script.idMode,
+    freeTextFields: script.freeTextFields ?? [],
+    ...(script.retryUncertainResult === true ? { retryUncertainResult: true } : {}),
+  };
 }
 
 function loadState(runDir: string): ResponderState {
@@ -133,11 +146,16 @@ export function createResponder(env: { runDir?: string; pid?: number } = {}): (r
 
     const line = interruptedLine(req.messages, script.tool);
     if (line !== null) {
-      if (line.includes("may or may not have taken effect") && !state.retried) {
+      if (line.includes(UNCERTAIN) && !state.retried) {
         state.retried = true;
         return emit("fresh");
       }
       return DONE;
+    }
+    const uncertainResult = req.toolResults.some((result) => result.name === script.tool && outputText(result.output).includes(UNCERTAIN));
+    if (script.retryUncertainResult === true && uncertainResult && !state.retried) {
+      state.retried = true;
+      return emit("fresh");
     }
     if (!req.toolResults.some((result) => result.name === script.tool)) return emit(script.idMode);
     return DONE;
