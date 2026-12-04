@@ -3,10 +3,10 @@
 // also lists framework default tools (bash, read_file, ...) that are not the user's to test.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
-import { configEnv, preloadedLabEnv, type Lab } from "./lab.ts";
+import { configEnv, labRunDir, preloadedLabEnv, type Lab } from "./lab.ts";
 import type { EveFacts, JsonSchema, ToolInfo } from "./types.ts";
 
 /** Why discovery left a tool out of the run: eve did not list it, or the config excludes it. The report reads these. */
@@ -103,9 +103,7 @@ function asSchema(value: unknown): JsonSchema | null {
  * at the same time without wiping each other's run directory.
  */
 export function discoverRunDir(lab: Lab): string {
-  const name = basename(lab.labDir);
-  const isDefault = resolve(lab.labDir) === resolve(lab.outDir, "lab");
-  return join(lab.outDir, "runs", isDefault ? DISCOVER_RUN : `${DISCOVER_RUN}-${name}`);
+  return labRunDir(lab, DISCOVER_RUN);
 }
 
 /**

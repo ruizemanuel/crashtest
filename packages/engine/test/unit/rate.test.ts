@@ -252,6 +252,7 @@ test("an na input passes through with its fixed summary and an empty recommendat
     [{ reason: "baseline-unstable", detail: "baseline 1: a x1; baseline 2: none" }, "The two baseline runs produced different effects: baseline 1: a x1; baseline 2: none"],
     [{ reason: "cells-invalid", detail: "post-settle (no-call)" }, "Some crash cells could not be evaluated: post-settle (no-call)"],
     [{ reason: "not-discovered", detail: "" }, "eve did not list this tool."],
+    [{ reason: "build-failed", detail: "eve build exited with code 1" }, "eve build failed in the lab, so no cell could run: eve build exited with code 1"],
   ];
   for (const [na, summary] of cases) {
     const rating = rate([dup("stable", "post-effect-fast-stable")], { na });

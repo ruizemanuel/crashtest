@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertSupportedEve, preloadImportFlag, resolveEveBin, withPreload } from "./driver/process.ts";
 import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
@@ -145,6 +145,16 @@ export function labEnv(base: NodeJS.ProcessEnv, extra: Record<string, string>): 
     env[name] = value;
   }
   return { ...env, ...extra };
+}
+
+/**
+ * The run directory `name` of a lab's own step (discovery, the build): `<outDir>/runs/<name>` for the default lab, and
+ * `<outDir>/runs/<name>-<lab name>` for any other, so that the lanes of two tools, each in its own lab, can run the step
+ * at the same time without wiping each other's run directory.
+ */
+export function labRunDir(lab: Pick<Lab, "labDir" | "outDir">, name: string): string {
+  const isDefault = resolve(lab.labDir) === resolve(lab.outDir, "lab");
+  return join(lab.outDir, "runs", isDefault ? name : `${name}-${basename(lab.labDir)}`);
 }
 
 /**

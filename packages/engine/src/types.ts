@@ -48,7 +48,7 @@ export interface CellVerdict {
    */
   rewordedFields?: string[];
 }
-export type NaReason = "no-effect" | "baseline-failed" | "baseline-unstable" | "cells-invalid" | "not-discovered";
+export type NaReason = "no-effect" | "baseline-failed" | "baseline-unstable" | "cells-invalid" | "not-discovered" | "build-failed";
 export type Stars = 1 | 2 | 3 | 4 | 5;
 export type IdentitySource = "config" | "default";
 export interface ToolRating {

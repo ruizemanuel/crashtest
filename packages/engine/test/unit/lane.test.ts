@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrashtestConfig } from "../../src/config.ts";
+import type { LabBuild } from "../../src/build.ts";
 import type { RunCellOptions } from "../../src/driver/run-cell.ts";
 import type { Lab } from "../../src/lab.ts";
 import { runLane } from "../../src/lane.ts";
@@ -392,4 +393,40 @@ test("a baseline that fails to start twice is not evaluated", async () => {
   assert.deepEqual(fake.attemptsOf("baseline-1"), [1, 2]);
   assert.equal(result.rating.na?.reason, "baseline-failed");
   assert.deepEqual(fake.ids().filter((id) => !id.startsWith("baseline")), []);
+});
+
+test("a lane on eve start builds the lab once, before its first cell", async () => {
+  const lab: Lab = { ...LAB, eveVersion: "1.7.0", runtime: "start" };
+  const order: string[] = [];
+  const fake = fakeRunner();
+  const runner = async (o: RunCellOptions): Promise<RunSummary> => {
+    order.push(o.cell.id);
+    return fake.runner(o);
+  };
+  const builder = (built: Lab): LabBuild => {
+    assert.equal(built, lab);
+    order.push("build");
+    return { ok: true, wallMs: 5 };
+  };
+  await runLane({ lab, tool: NAIVE, config: {}, runner, builder });
+  await runLane({ lab, tool: NAIVE, config: {}, runner, builder });
+  assert.equal(order.filter((step) => step === "build").length, 1);
+  assert.deepEqual(order.slice(0, 2), ["build", "baseline-1"]);
+});
+
+test("a lane whose build failed is not evaluated (build-failed) and runs no cell", async () => {
+  const lab: Lab = { ...LAB, eveVersion: "1.7.0", runtime: "start" };
+  const fake = fakeRunner();
+  const result = await runLane({ lab, tool: NAIVE, config: {}, runner: fake.runner, builder: () => ({ ok: false, detail: "eve build exited with code 1" }) });
+  assert.equal(result.rating.stars, null);
+  assert.equal(result.rating.na?.reason, "build-failed");
+  assert.match(result.rating.na?.detail ?? "", /eve build exited with code 1/);
+  assert.equal(result.runs, 0);
+  assert.deepEqual(fake.ids(), []);
+  assert.ok(result.rating.summary.startsWith("eve build failed in the lab, so no cell could run:"), result.rating.summary);
+});
+
+test("a lane on eve dev never builds", async () => {
+  const fake = fakeRunner();
+  await runLane({ lab: LAB, tool: NAIVE, config: {}, runner: fake.runner, builder: () => assert.fail("eve dev must not build") });
 });

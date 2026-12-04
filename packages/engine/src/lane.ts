@@ -1,6 +1,7 @@
 // Runs every cell of one tool, called a lane: two baselines, then the four crash cells, then rates the tool.
 // An invalid cell is run once more; a cell that shows anything other than clean is confirmed 2 of 3 so that a
 // single flaky run never decides a rating.
+import { buildLab, ensureBuilt, type LabBuild } from "./build.ts";
 import type { CrashtestConfig } from "./config.ts";
 import { analyzeCell, baselineFacts, mutatingEntries } from "./detect.ts";
 import { runCell, type RunCellOptions } from "./driver/run-cell.ts";
@@ -16,6 +17,8 @@ export interface LaneOptions {
   config: CrashtestConfig;
   /** Runs one cell (default: the real runner); tests script it. */
   runner?: (o: RunCellOptions) => Promise<RunSummary>;
+  /** Builds an `eve start` lab, once per `Lab` object (default: `eve build`); tests script it. */
+  builder?: (lab: Lab, config: CrashtestConfig, onProgress?: (line: string) => void) => LabBuild;
   onProgress?: (line: string) => void;
 }
 
@@ -68,6 +71,16 @@ export async function runLane(o: LaneOptions): Promise<LaneResult> {
   const identitySource = configuredIdentity === undefined ? "default" : "config";
   const waiver = ownEntry(config.waivers, tool.name);
   let runs = 0;
+
+  if (o.lab.runtime === "start") {
+    const builder = o.builder ?? ((lab: Lab, cfg: CrashtestConfig, onProgress?: (line: string) => void) => buildLab(lab, cfg, onProgress ? { onProgress } : {}));
+    const built = ensureBuilt(o.lab, () => builder(o.lab, config, o.onProgress));
+    if (!built.ok) {
+      const na = { reason: "build-failed" as const, detail: built.detail };
+      const rating = rateTool({ tool: tool.name, approval: false, cells: [], identity, identitySource, na, ...(waiver !== undefined ? { waiver } : {}) });
+      return { tool: tool.name, rating, runs, wallMs: Date.now() - t0 };
+    }
+  }
 
   const execute = (cell: Cell, attempt: number): Promise<RunSummary> => {
     runs += 1;

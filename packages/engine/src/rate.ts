@@ -21,6 +21,7 @@ const NA_SUMMARY: Record<NaReason, (detail: string) => string> = {
   "baseline-unstable": (detail) => `The two baseline runs produced different effects: ${detail}`,
   "cells-invalid": (detail) => `Some crash cells could not be evaluated: ${detail}`,
   "not-discovered": () => "eve did not list this tool.",
+  "build-failed": (detail) => `eve build failed in the lab, so no cell could run: ${detail}`,
 };
 
 const UNCERTAIN_RECOMMENDATION =
