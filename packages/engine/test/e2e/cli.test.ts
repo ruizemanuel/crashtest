@@ -113,12 +113,12 @@ test("plan --json lists tools and cells without running eve dev", E2E, async (t)
   assert.equal(run.code, 0, run.stderr);
 
   const plan = JSON.parse(run.stdout) as {
-    eve: { version: string; capabilities: { replayNever: boolean } };
+    eve: { version: string; runtime: string; capabilities: { replayNever: boolean } };
     tools: { name: string; cells: string[] }[];
     skipped: { name: string; reason: string }[];
     estimatedSeconds: number;
   };
-  assert.deepEqual(plan.eve, { version: "1.5.0", capabilities: { replayNever: false } });
+  assert.deepEqual(plan.eve, { version: "1.5.0", runtime: "dev", capabilities: { replayNever: false } });
   const names = plan.tools.map((tool) => tool.name);
   for (const name of ["approval_naive", "naive", "readonly"]) assert.ok(names.includes(name), `${name} is planned; planned: ${names.join(", ")}`);
   for (const tool of plan.tools) assert.deepEqual(tool.cells, CORE_CELLS.map((cell) => cell.id), tool.name);
