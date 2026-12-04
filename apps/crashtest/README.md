@@ -166,13 +166,14 @@ stubs.
 The `eve-release-watch` schedule runs every day at 13:00 UTC. It reads eve's published versions from npm. For each
 stable version above 1.5.0 without a release thread (at most 3 a day), it opens a thread `eve <v> published` in the
 board channel `crashtest/releases`. In that thread the agent rates the zoo's `naive` and `approval_naive` on that eve
-in a lab named after the release (`cn-eve-1-7-0` for eve 1.7.0) and replies once with the result against eve 1.5.0:
+in a lab named after the release (`cn-eve-1-7-0` for eve 1.7.0) and replies once with the result against eve 1.5.0 in
+the same runtime (`eve dev`, or `eve start` from eve 1.7.0 on; the reply names both):
 unchanged, changed (with each cell that moved) or failed. With `CRASHTEST_CANARY_ISSUE` set, the result is also posted as a comment on that issue. Only the
 schedule's own sessions run a canary; a person cannot ask for one.
 
 Run it by hand on the deployment with `vercel schedules invoke eve.eve-release-watch`; a second run opens nothing for
 the versions it already has. A canary lab counts toward `CRASHTEST_TOTAL_CPU_MIN`. In Docker, one version took about
-two minutes of process CPU (setup and two lanes); the Active CPU on Vercel is in the
+two minutes of process CPU under `eve dev` and about one under `eve start` (setup and two lanes); the Active CPU on Vercel is in the
 [ops findings](../../docs/findings/m4-ops.md).
 
 ## Caps

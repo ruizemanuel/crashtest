@@ -14,7 +14,8 @@ Summary (2026-12-03; branch `m4-ops`; eve 1.5.0, `@eve/board` 0.2.0, `@vercel/bo
 - **A daily canary rates each new eve release against eve 1.5.0.** On Vercel, eve 1.6.0 and 1.6.1 came out
   unchanged, at under 4 minutes of Active CPU each. eve 1.7.0 cannot be rated in a sealed lab. Its `eve dev` installs
   `just-bash` from the network. With `just-bash` installed beforehand, the baselines pass, but every resumed turn
-  fails with `Session stream unavailable`.
+  fails with `Session stream unavailable`. Since M5, eve 1.7 apps are rated with `eve start` (see
+  [the eve 1.7 findings](m5-eve17.md)).
 - **Crashtest runs in any repository's CI** through a reusable workflow, and the fix pull requests carry the job
   that calls it.
 - **An `eve eval` suite pins the coordinator's behavior over stubbed tools:**
@@ -214,9 +215,9 @@ The canary sessions and the refusal cost about US$0.004 of AI Gateway spend.
 
 - **The dashboard's Active CPU.** The budgets assume the dashboard counts what `totalActiveCpuDurationMs` sums. If
   it counts otherwise, the two budget variables need new values; no code changes.
-- **eve 1.7 in a sealed lab.** The engine needs `just-bash` in the lab before the seal, and a way to read a resumed
-  session's stream on eve 1.7. Until then, the canary reports eve 1.7.0 as failed, and an audit of an eve 1.7 app
-  rates nothing.
+- **eve 1.7 in a sealed lab.** Resolved in M5: from eve 1.7.0 on, the lab builds the app with `eve build` and serves
+  it with `eve start`, which needs no `just-bash` and resumes a session after a crash
+  ([eve 1.7 findings](m5-eve17.md)). eve 1.7.0 keeps its failed canary comment.
 - **A release thread whose session dies before replying counts as seen.** The schedule never retries that version.
   Whether deleting the thread lets a later run open it again, given the send's idempotency key, is not checked.
 - **The refusal's local command** names `npx eve-crashtest`, which works once the package is on npm.

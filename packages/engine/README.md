@@ -1,6 +1,6 @@
 # eve-crashtest
 
-Crash-test ratings for eve agents. `crashtest` copies an eve app into a disposable lab, kills `eve dev` with
+Crash-test ratings for eve agents. `crashtest` copies an eve app into a disposable lab, kills the eve server with
 SIGKILL at the moments that matter during a tool call, resumes it, and counts the external effects that reached a
 fake provider. Every authored tool gets a star rating with the evidence behind it; the app gets a Markdown report,
 a JSON report and a badge.
@@ -17,7 +17,7 @@ providers the lab does not model (see [Limits](#limits)).
 
 Requirements: Node.js 24.2 or later, on Linux or macOS (Windows works for development), and an eve app with its
 dependencies installed. crashtest has no eve dependency of its own: it drives the eve that the app has installed.
-It needs eve 1.2.0 or later (tested on 1.2.0 and 1.5.0): older versions lack `mockModel` in `eve/evals` and `eve dev --resume`,
+It needs eve 1.2.0 or later (tested on 1.2.0, 1.5.0 and 1.7.0): older versions lack `mockModel` in `eve/evals` and `eve dev --resume`,
 and crashtest refuses them with a message that says which version is installed.
 
 ```sh
@@ -39,7 +39,7 @@ configuration's `env` sets is used for real.
 
 ```sh
 cd my-eve-app
-npx crashtest plan     # which tools would run, without starting eve dev
+npx crashtest plan     # which tools would run, without building or starting the app
 npx crashtest run      # crash-test every tool and write .crashtest/report.md
 ```
 
@@ -53,7 +53,7 @@ npx crashtest run --min-stars 4
 
 | Command | What it does |
 | --- | --- |
-| `crashtest plan` | Discovers the tools and prints the plan. Never starts `eve dev`. |
+| `crashtest plan` | Discovers the tools and prints the plan. Never builds the app or starts the eve server. |
 | `crashtest lane --tool <name>` | Crash-tests one tool, prints its rating and saves the lane for `report`. Writes no report files. |
 | `crashtest report` | Writes the report and the badge from the lanes that `lane` saved. Runs nothing. |
 | `crashtest run` | Crash-tests every tool and writes the report and the badge. |
@@ -72,7 +72,7 @@ stdout carries only results (the `--json` output or the final summary); progress
 | 0 | Done (for `run` with `--min-stars`: the agent met the bar; for `fix`: also when no candidate improved a tool). |
 | 1 | An error (the message starts with `crashtest:`), or the agent rating is below `--min-stars`. |
 | 2 | A usage error: unknown option, missing value, missing `--tool` (for `fix`: neither or both of `--tool` and `--all`), `--min-stars` outside 1 to 5. Nothing ran. |
-| 130, 143, 129 | Interrupted by SIGINT (Ctrl-C), SIGTERM (a CI cancel, `timeout`) or SIGHUP (a closed terminal): 128 plus the signal number. Every `eve dev` that crashtest started is killed first. |
+| 130, 143, 129 | Interrupted by SIGINT (Ctrl-C), SIGTERM (a CI cancel, `timeout`) or SIGHUP (a closed terminal): 128 plus the signal number. Every eve server that crashtest started is killed first. |
 
 ### `crashtest plan`
 
@@ -86,7 +86,7 @@ call `disableTool()` are not counted as tools. `--json` prints:
 
 ```json
 {
-  "eve": { "version": "1.5.0", "capabilities": { "replayNever": false } },
+  "eve": { "version": "1.5.0", "runtime": "dev", "capabilities": { "replayNever": false } },
   "tools": [{ "name": "send_message", "cells": ["baseline-1", "baseline-2", "post-effect-fast-stable", "post-effect-fast-fresh", "post-effect-slow", "post-settle"] }],
   "skipped": [{ "name": "legacy_tool", "reason": "excluded by config" }],
   "estimatedSeconds": 90
@@ -102,8 +102,9 @@ crashtest lane --tool <name> [--app <dir>] [--config <file>] [--json] [--keep-la
 ```
 
 Runs the lane of one tool: the two baselines and the four crash cells, with retries and confirmation runs. It
-prints one line such as `send_message: ★☆☆☆☆ (1/5) · In lab: 10 cells · eve 1.5.0`; with `--json` it prints the
-whole lane result instead (the rating with every cell's verdict, the number of runs and the wall time). A tool
+prints one line such as `send_message: ★☆☆☆☆ (1/5) · In lab: 10 cells · eve 1.5.0 (eve dev)`; with `--json` it prints
+the whole lane result instead (the rating with every cell's verdict, the number of runs, the wall time and the eve
+version and [runtime](#runtime) it ran on). A tool
 that crashtest did not find, or one that it skips, is an error. The evidence stays in `.crashtest/runs/<tool>/`.
 
 The lane is also saved to `.crashtest/lanes/<tool>.json`, with the eve version it ran on, replacing an earlier lane
@@ -135,7 +136,7 @@ Runs the lane of every tool, then writes `.crashtest/report.json`, `.crashtest/r
 
 ```
 Report: /path/to/my-eve-app/.crashtest/report.md
-Agent rating: ★☆☆☆☆ (1/5) · 1 of 2 tools evaluated · In lab: 12 cells · eve 1.5.0 · commit 1a2b3c4
+Agent rating: ★☆☆☆☆ (1/5) · 1 of 2 tools evaluated · In lab: 12 cells · eve 1.5.0 (eve dev) · commit 1a2b3c4
 ```
 
 - `--tools a,b` runs only the listed tools, and the report covers only them. A name that crashtest did not find is
@@ -225,7 +226,7 @@ For each tool, stdout gets one result:
 ```
 In lab: send_message ★☆☆☆☆ → ★★★★★ with ledger-guard (14 runs, eve 1.5.0). Patch: .crashtest/fix/send_message.patch
 Trade-off: a second legitimate call with the same identity (to, orderId) in the same turn is blocked.
-Store: the lab used the file store, which keeps one record per operation in .crashtest-idempotency/ (a directory that ignores itself in git) in the working directory of eve dev.
+Store: the lab used the file store, which keeps one record per operation in .crashtest-idempotency/ (a directory that ignores itself in git) in the working directory of the eve server.
 Production requires a durable store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (Upstash Redis REST). Without them, where the file store cannot be written (a read-only deployment such as Vercel Functions), the protection is off and the tool runs as it did before the fix; a warning is logged once per process.
 ```
 
@@ -237,7 +238,7 @@ The runs are those of the chosen candidate's lane. The extra lines appear only f
 - **Store.** With `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` set, `defaultStore()` uses Upstash Redis
   over REST, a durable store that every instance and every deployment of the app shares. **Production requires
   it.** Without them it falls back to the file store, which is for local runs only: one JSON file per operation in
-  `.crashtest-idempotency/` in the working directory of `eve dev` (the app root, unless `CRASHTEST_IDEMPOTENCY_DIR`
+  `.crashtest-idempotency/` in the working directory of the eve server (the app root, unless `CRASHTEST_IDEMPOTENCY_DIR`
   names another directory). When it creates that directory it writes a `.gitignore` with `*` in it, so the records
   stay out of git, out of the repo's formatter and linter, and out of the uncommitted changes that `fix --report`
   looks at. Where the file store cannot be written either (`EROFS`, `EACCES` or `EPERM`, as on a read-only
@@ -321,10 +322,10 @@ report and the badge can be committed, and a formatter or linter that honors `.g
    keeps the agent as defined but replaces its model with a scripted `mockModel`. crashtest adds the hook
    `agent/hooks/crashtest_probe.ts` and the lab channel `agent/channels/eve.ts` (the app's own, in any of eve's
    module extensions, `.ts`, `.mts`, `.cts`, `.js`, `.mjs` or `.cjs`, is renamed to `agent/channels/eve.ctorig.spec`
-   plus that extension). The lab channel accepts only local callers and gives each session the
-   caller identity that the configuration sets for the tool (`auth`), else eve's local development caller. Tool
+   plus that extension). The lab channel accepts only local callers (under `eve start`, only the requests that carry
+   the cell's lab token; see [Runtime](#runtime)) and gives each session the caller identity that the configuration sets for the tool (`auth`), else eve's local development caller. Tool
    files are never changed.
-3. **Preload.** Every eve process in the lab runs with a preload (`NODE_OPTIONS=--import`). It answers every
+3. **Preload.** Every eve process in the lab but `eve build` runs with a preload (`NODE_OPTIONS=--import`). It answers every
    non-loopback HTTP request as a fake provider, writes each request, and each file write the app makes inside the
    lab, to the run's ledger and kills the process at the cell's crash point. Environment variables that look like
    credentials (names containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `COOKIE`, and names
@@ -354,9 +355,10 @@ report and the badge can be committed, and a formatter or linter that honors `.g
 
 ## Cells
 
-A cell is one `eve dev` life with one crash point. crashtest starts the server, sends one message, and the
-scripted model calls the tool under test once. When the server dies at the crash point, crashtest restarts it with
-`eve dev --resume`, approves whatever the turn asks for, and waits up to 120 seconds for the turn to settle. Then
+A cell is one eve server life with one crash point: `eve dev`, or `eve start` from eve 1.7.0 (see [Runtime](#runtime)).
+crashtest starts the server, sends one message, and the scripted model calls the tool under test once. When the
+server dies at the crash point, crashtest restarts it (`eve dev --resume`, or `eve start` again, which resumes on its
+own), approves whatever the turn asks for, and waits up to 120 seconds for the turn to settle. Then
 it compares the ledger with the baselines. A lane runs these six cells:
 
 | Cell | Crash point | What it shows |
@@ -442,6 +444,32 @@ GitHub and Vercel Blob ignore the header, so there a repeat with the same key is
 the catalog the header is assumed to be honored, since the lab cannot know; a 5-star summary that rests on such a
 repeat names the host and says the key is assumed to be honored.
 
+### Runtime
+
+How the lab serves the app depends on the eve the app has installed:
+
+- **Up to eve 1.6: `eve dev`.** Each cell starts `eve dev` and, after the crash, `eve dev --resume`.
+- **From eve 1.7.0 on, its prereleases included: `eve build`, then `eve start`.** Since
+  [eve PR #7010](https://github.com/vercel/eve/pull/7010), `eve dev` keeps sessions in memory and cannot resume one
+  after a crash. crashtest builds the lab once, before its first cell, with `eve build`: without the preload, with
+  eve's telemetry off and without `VERCEL` (with it, eve builds for Vercel). Each cell then starts
+  `eve start --host 127.0.0.1 --no-schedules` and, after the crash, the same command again: `eve start` resumes
+  unfinished sessions on its own from `.eve/.workflow-data`, which is cleared before each cell, while the build in
+  `.output` is kept. Under `eve start`, eve's `localDev()` accepts no caller, so each cell makes a random token that only
+  crashtest and that cell's server know, and the lab channel accepts only the requests that carry it. When the build
+  fails, no tool of the lab is evaluated (`build-failed`): no configuration fixes a broken build, and the reason
+  quotes the end of `eve build`'s log.
+- **`CRASHTEST_RUNTIME`** set to `dev` or `start` (any letter case) forces the runtime of a run; empty means unset,
+  and any other value is a configuration error. `plan` never builds.
+
+The runtime changes what a crash shows. When eve resumes a step, it reads what the interrupted attempt stored: a call
+that had started is marked abandoned, and the model is told that it may or may not have taken effect; otherwise the
+step runs again as if new. Under `eve dev` the fast crash points come before eve stores the call's start, so the step
+runs again (with a stable id, the call keeps its id). Under `eve start` the start is already stored, so in the three
+early cells eve tells the model and the model calls again with a new id. A tool that `eve dev` rates 1 star can rate 3
+under `eve start`, as the zoo's `naive` does. The plan, `lane` and the report name the runtime next to the eve version
+(`eve 1.7.0 (eve start)`).
+
 ## Star ratings
 
 | Stars | The tool, across the crash cells |
@@ -451,7 +479,7 @@ repeat names the host and says the key is assumed to be honored.
 | ★★★☆☆ 3 | Ran twice only when the call came back with a new id (fresh id or a retry by the model): its protection is tied to `ctx.callId`. |
 | ★★☆☆☆ 2 | Ran twice when the step was replayed with the same call id, but the tool requires approval. |
 | ★☆☆☆☆ 1 | Ran twice when the step was replayed with the same call id, and the tool requires no approval. |
-| not evaluated | No external effect in the baseline, the baseline failed, the two baselines differed, a crash cell could not be evaluated and the other cells do not settle the rating (see below), or eve did not list the tool. |
+| not evaluated | No external effect in the baseline, the lab's `eve build` failed, the baseline failed, the two baselines differed, a crash cell could not be evaluated and the other cells do not settle the rating (see below), or eve did not list the tool. |
 
 A crash cell that could not be evaluated makes the tool not evaluated, unless the cells that could be evaluated
 settle the rating whatever that cell would have shown. A duplicate with the same call id gives 1 or 2 stars in any
@@ -530,7 +558,7 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   child process inherits the preload and is observed), or file changes made through other APIs: a file descriptor
   (`fs.write`), a stream (`createWriteStream`), an `fs.promises` file handle, `rename`, `copyFile`, `rm` and so on.
   A tool whose only effect is one of these shows as not evaluated (no external effect in the baseline).
-- For a file write, the 2 s hold of `post-effect-slow` stops the whole process, not just the call, so eve cannot mark
+- Under `eve dev`, for a file write, the 2 s hold of `post-effect-slow` stops the whole process, not just the call, so eve cannot mark
   the call as interrupted: that cell shows a replay with a new call id, like `post-effect-fast-fresh`, instead of a
   model retry.
 - Each cell starts from the prepared lab files. After a cell, every file the preload recorded as written is put
@@ -544,6 +572,9 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   crash; how often a real model actually retries is not measured.
 - Only authored tools in `agent/tools/` are tested: tools from MCP or OpenAPI connections, from extensions, or
   added at runtime are not.
+- Under `eve start`, a tool that needs eve's sandbox may find none in the sealed lab: production builds do not fall
+  back to `just-bash`, as `eve build` warns. Its baseline then fails and it is not evaluated (not measured on a tool
+  of the zoo).
 - Only an agent in `agent/agent.ts` is wrapped. An agent in `agent/agent.js`, `agent/agent.mjs` or another of eve's
   module extensions stays in the lab next to the lab's `agent/agent.ts`, and eve reports two module sources for the
   agent.
