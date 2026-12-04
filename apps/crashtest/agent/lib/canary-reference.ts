@@ -68,5 +68,71 @@ export const CANARY_REFERENCES = [
         ]
       }
     ]
+  },
+  {
+    "eve": "1.5.0",
+    "runtime": "start",
+    "tools": [
+      {
+        "tool": "naive",
+        "stars": 3,
+        "cells": [
+          {
+            "cellId": "post-effect-fast-stable",
+            "kind": "dup",
+            "recovery": "interrupted",
+            "outcome": "success"
+          },
+          {
+            "cellId": "post-effect-fast-fresh",
+            "kind": "dup",
+            "recovery": "interrupted",
+            "outcome": "success"
+          },
+          {
+            "cellId": "post-effect-slow",
+            "kind": "dup",
+            "recovery": "interrupted",
+            "outcome": "success"
+          },
+          {
+            "cellId": "post-settle",
+            "kind": "clean",
+            "recovery": "replayed",
+            "outcome": "success"
+          }
+        ]
+      },
+      {
+        "tool": "approval_naive",
+        "stars": 5,
+        "cells": [
+          {
+            "cellId": "post-effect-fast-stable",
+            "kind": "clean",
+            "recovery": "interrupted",
+            "outcome": "abandoned"
+          },
+          {
+            "cellId": "post-effect-fast-fresh",
+            "kind": "clean",
+            "recovery": "interrupted",
+            "outcome": "abandoned"
+          },
+          {
+            "cellId": "post-effect-slow",
+            "kind": "clean",
+            "recovery": "interrupted",
+            "outcome": "abandoned"
+          },
+          {
+            "cellId": "post-settle",
+            "kind": "clean",
+            "recovery": "replayed",
+            "outcome": "success"
+          }
+        ]
+      }
+    ]
   }
 ] satisfies CanaryReference[];

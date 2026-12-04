@@ -29,7 +29,7 @@ import {
  */
 const ZOO_STARS: Record<CanaryRuntime, Partial<Record<string, number>>> = {
   dev: { naive: 1, approval_naive: 2 },
-  start: { naive: 3 },
+  start: { naive: 3, approval_naive: 5 },
 };
 
 const USAGE = "usage: node scripts/canary-reference.ts check <dir>... | write <dirA> <dirB>";
