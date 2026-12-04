@@ -41,14 +41,15 @@ test("a duplicate only with a fresh id is 3 stars", () => {
   const rating = rate([verdict(), dup("fresh", "post-effect-fast-fresh"), verdict({ cellId: "post-settle" })]);
   assert.equal(rating.stars, 3);
   assert.equal(rating.summary, "Ran twice when the replayed call got a new id and rewritten text (2 effects, expected 1).");
-  assert.equal(rating.recommendation, `The protection is tied to \`ctx.callId\`, which changes when the model re-issues the call after a crash. Key it on identity fields (\`orderId\`, \`amount\`) instead.${LOOKUP}`);
+  assert.equal(rating.recommendation, `Protect \`execute\` with a key built from identity fields (\`orderId\`, \`amount\`), not \`ctx.callId\`: the call id changes when the model re-issues the call after a crash.${LOOKUP}`);
 });
 
 test("a duplicate only through a retry is 3 stars", () => {
   const rating = rate([verdict(), dup("retry", "post-effect-slow", 3), verdict({ cellId: "post-settle" })]);
   assert.equal(rating.stars, 3);
   assert.equal(rating.summary, "Ran twice when the model retried a call eve reported as interrupted (3 effects, expected 1).");
-  assert.match(rating.recommendation, /^The protection is tied to `ctx\.callId`/);
+  // Under eve start a tool with no protection at all lands here too, so the text does not assume one.
+  assert.match(rating.recommendation, /^Protect `execute` with a key built from identity fields .*, not `ctx\.callId`/);
 });
 
 test("a phantom failure is 4 stars and quotes the error the model got", () => {
@@ -319,7 +320,7 @@ test("an idempotent host with no identity fields drops the field list from the c
   const rating = rate([dup("stable", "post-effect-fast-stable")], { identity: [] });
   assert.ok(rating.recommendation.startsWith("Send an idempotency key built from business identity fields, not `ctx.callId`."));
   const fresh = rate([dup("fresh", "post-effect-fast-fresh")], { identity: [] });
-  assert.ok(fresh.recommendation.includes("Key it on identity fields instead."));
+  assert.ok(fresh.recommendation.includes("a key built from identity fields, not `ctx.callId`:"));
 });
 
 test("user-facing copy never claims a tool is verified or safe", () => {

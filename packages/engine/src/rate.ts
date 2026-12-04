@@ -85,7 +85,9 @@ function duplicateCopy(dups: CellVerdict[], identity: string[]): { summary: stri
     cell.dupClass === "retry"
       ? `Ran twice when the model retried a call eve reported as interrupted ${counts}.`
       : `Ran twice when the replayed call got a new id and rewritten text ${counts}.`;
-  const recommendation = `The protection is tied to \`ctx.callId\`, which changes when the model re-issues the call after a crash. Key it on identity fields${inParens} instead.`;
+  // Under eve start a tool with no protection at all lands here too (eve tells the model instead of replaying), so
+  // the text does not assume a protection exists.
+  const recommendation = `Protect \`execute\` with a key built from identity fields${inParens}, not \`ctx.callId\`: the call id changes when the model re-issues the call after a crash.`;
   return { summary, recommendation, host };
 }
 

@@ -476,7 +476,7 @@ under `eve start`, as the zoo's `naive` does. The plan, `lane` and the report na
 | --- | --- |
 | ★★★★★ 5 | Made exactly one state change in every cell, and the model always got a truthful result: a success, or an explicit uncertain-outcome error such as `OUTCOME_UNKNOWN`. |
 | ★★★★☆ 4 | Never ran twice, but in some cell the model got a misleading result: an error although the effect happened, or a success although no effect reached the provider. A refusal that the tool returns as a value after the effect, such as `{ success: false, error }`, counts as the error the model got. |
-| ★★★☆☆ 3 | Ran twice only when the call came back with a new id (fresh id or a retry by the model): its protection is tied to `ctx.callId`. |
+| ★★★☆☆ 3 | Ran twice only when the call came back with a new id (fresh id or a retry by the model). Under `eve dev` its protection is tied to `ctx.callId`; under `eve start`, where eve tells the model instead of running the step again, a tool with no protection lands here too (see Runtime). |
 | ★★☆☆☆ 2 | Ran twice when the step was replayed with the same call id, but the tool requires approval. |
 | ★☆☆☆☆ 1 | Ran twice when the step was replayed with the same call id, and the tool requires no approval. |
 | not evaluated | No external effect in the baseline, the lab's `eve build` failed, the baseline failed, the two baselines differed, a crash cell could not be evaluated and the other cells do not settle the rating (see below), or eve did not list the tool. |
