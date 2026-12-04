@@ -1,6 +1,7 @@
-// Runs one cell: one `eve dev` life in the lab with one crash point. The preload (or the probe hook) SIGKILLs
-// the server at the crash point; the runner notices, restarts it once with `--resume`, approves whatever the
-// turn asks for, waits for the turn to settle and returns a summary that names everything it was run with.
+// Runs one cell: one eve server life in the lab (`eve dev`, or `eve start` from eve 1.7.0; see server.ts) with one
+// crash point. The preload (or the probe hook) SIGKILLs the server at the crash point; the runner notices, restarts it
+// once (`eve dev --resume`, or `eve start` again, which resumes on its own), approves whatever the turn asks for,
+// waits for the turn to settle and returns a summary that names everything it was run with.
 // Target failures never throw: they end up in `turnOutcome` and `error`.
 import type { ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { HealthMonitor } from "./health.ts";
 import { restoreLabFiles, writtenPaths } from "./lab-files.ts";
 import { freePort, killPort, listenerPids } from "./ports.ts";
 import { killTree, spawnTracked } from "./process.ts";
+import { clearRunState, LAB_TOKEN_HEADER, LAB_TOKEN_VAR, newLabToken, serverSpec } from "./server.ts";
 import { parseStream, type ParsedStream } from "./stream.ts";
 
 export interface RunCellOptions {
@@ -46,7 +48,6 @@ export const SESSION_CREATE_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 200;
 const EXIT_WAIT_MS = 5000;
 const PORT_RELEASE_MS = 5000;
-const READY_LINE = /^\[DEV\] ready at /m;
 const LOG_TAIL_CHARS = 2000;
 const BODY_CHARS = 300;
 
@@ -71,11 +72,14 @@ export async function runCell(o: RunCellOptions): Promise<RunSummary> {
   const deadline = t0 + (o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const runDir = runDirFor(o.lab, o.tool.name, o.cell.id, o.attempt);
   const fixturesFile = prepareRunDir(runDir, o);
-  rmSync(join(o.lab.labDir, ".eve"), { recursive: true, force: true, maxRetries: 5 }); // no run of an earlier cell may resume
+  clearRunState(o.lab); // no run of an earlier cell may resume
   const port = await freePort();
   o.onProgress?.(`[crashtest] ${o.tool.name} ${o.cell.id} a${o.attempt} port=${port}`);
 
-  const ctx: CellContext = { o, runDir, port, base: `http://127.0.0.1:${port}`, deadline, env: cellEnv(o, runDir, fixturesFile) };
+  // Under `eve start` only the cell's token gets through the lab channel; both server lives get the same one.
+  const token = o.lab.runtime === "start" ? newLabToken() : null;
+  const headers: Record<string, string> = token === null ? {} : { [LAB_TOKEN_HEADER]: token };
+  const ctx: CellContext = { o, runDir, port, base: `http://127.0.0.1:${port}`, deadline, env: cellEnv(o, runDir, fixturesFile, token), headers };
   const drive: Drive = { sessionId: null, serverDied: false, killedBy: null, restarted: false, turnOutcome: "timeout", approvals: 0, stream: null, errors: [] };
   const server: { child: ChildProcess | null } = { child: null };
   try {
@@ -125,11 +129,13 @@ interface CellContext {
   base: string;
   deadline: number;
   env: Record<string, string>;
+  /** Sent with every request to the server: the lab token under `eve start`, nothing under `eve dev`. */
+  headers: Record<string, string>;
 }
 
 /** Start, send the message, then poll once a second until the turn settles or the deadline passes. */
 async function driveCell(ctx: CellContext, d: Drive, server: { child: ChildProcess | null }): Promise<void> {
-  const first = await startServer(ctx, "dev1.log", false);
+  const first = await startServer(ctx, 1);
   server.child = first.child;
   if (!first.ready) {
     d.turnOutcome = "startup-failed";
@@ -160,14 +166,15 @@ async function driveCell(ctx: CellContext, d: Drive, server: { child: ChildProce
     if (health === "dead") {
       if (d.restarted) {
         d.turnOutcome = "died-after-resume";
-        d.errors.push(`the server died again after the restart with --resume${logTail(join(ctx.runDir, "dev2.log"))}`);
+        const restart = serverSpec(ctx.o.lab, ctx.port, 2);
+        d.errors.push(`the server died again after the restart with ${restart.label}${logTail(join(ctx.runDir, restart.log))}`);
         return;
       }
       d.serverDied = true;
       d.killedBy = existsSync(join(ctx.runDir, "crashed.marker")) ? "crash-point" : exited(child) ? "unexpected" : "harness";
       await stopServer(child, ctx.port);
       d.restarted = true;
-      const next = await startServer(ctx, "dev2.log", true);
+      const next = await startServer(ctx, 2);
       server.child = child = next.child;
       if (!next.ready) {
         d.turnOutcome = "startup-failed";
@@ -228,10 +235,12 @@ function prepareRunDir(runDir: string, o: RunCellOptions): string | undefined {
  * gets `effects.ignore` too, so a request or file write the config says is not an effect never claims the crash point.
  * The lab channel gets the tool's configured session identity as `CT_SESSION_AUTH`, with the `attributes` eve
  * requires; without one the variable is left out, whatever the config `env` says, and the channel uses eve's local caller.
+ * Only the cell's own lab `token` opens the channel: a `CT_LAB_TOKEN` from the config `env` never reaches the server.
+ * Under `eve start` (a token) the server gets the token and no `VERCEL`, like the build it serves.
  */
-function cellEnv(o: RunCellOptions, runDir: string, fixturesFile: string | undefined): Record<string, string> {
+function cellEnv(o: RunCellOptions, runDir: string, fixturesFile: string | undefined, token: string | null): Record<string, string> {
   const auth = sessionAuthFor(o.config, o.tool.name);
-  return preloadedLabEnv(o.baseEnv ?? process.env, {
+  const env = preloadedLabEnv(o.baseEnv ?? process.env, {
     ...configEnv(o.config),
     ...(auth === undefined ? {} : { [SESSION_AUTH_VAR]: JSON.stringify({ attributes: {}, ...auth }) }),
     CT_RUN_DIR: runDir,
@@ -242,26 +251,31 @@ function cellEnv(o: RunCellOptions, runDir: string, fixturesFile: string | undef
     CT_EFFECTS_IGNORE: JSON.stringify(o.config.effects?.ignore ?? []),
     ...(fixturesFile === undefined ? {} : { CT_FIXTURES: fixturesFile }),
   });
+  for (const name of Object.keys(env)) {
+    const upper = name.toUpperCase();
+    if (upper === LAB_TOKEN_VAR || (token !== null && upper === "VERCEL")) delete env[name];
+  }
+  return token === null ? env : { ...env, [LAB_TOKEN_VAR]: token };
 }
 
 type Started = { child: ChildProcess; ready: true } | { child: ChildProcess; ready: false; problem: string };
 
-/** Spawn `eve dev` with its output in `<runDir>/<logName>` and wait for its ready line, its exit or the deadline. */
-async function startServer(ctx: CellContext, logName: string, resume: boolean): Promise<Started> {
-  const log = join(ctx.runDir, logName);
+/** Spawn the server of `life` (see `serverSpec`) with its output in its log in the run directory, and wait for its ready line, its exit or the deadline. */
+async function startServer(ctx: CellContext, life: 1 | 2): Promise<Started> {
+  const spec = serverSpec(ctx.o.lab, ctx.port, life);
+  const log = join(ctx.runDir, spec.log);
   const fd = openSync(log, "w");
   let child: ChildProcess;
   try {
-    const args = [ctx.o.lab.eveBin, "dev", "--no-ui", "--no-default-extensions", "--port", String(ctx.port), ...(resume ? ["--resume"] : [])];
-    child = spawnTracked(process.execPath, args, { cwd: ctx.o.lab.labDir, env: ctx.env, stdio: ["ignore", fd, fd], windowsHide: true });
+    child = spawnTracked(process.execPath, spec.args, { cwd: ctx.o.lab.labDir, env: ctx.env, stdio: ["ignore", fd, fd], windowsHide: true });
   } finally {
     closeSync(fd); // the child has its own copy
   }
   const spawn: { error?: Error } = {};
   child.once("error", (error) => (spawn.error = error));
-  const command = `eve dev${resume ? " --resume" : ""}`;
+  const command = spec.label;
   while (true) {
-    if (READY_LINE.test(readText(log) ?? "")) return { child, ready: true };
+    if (spec.ready.test(readText(log) ?? "")) return { child, ready: true };
     if (spawn.error) return { child, ready: false, problem: `${command} could not be started: ${spawn.error.message}` };
     if (exited(child)) {
       return { child, ready: false, problem: `${command} exited (code ${child.exitCode}, signal ${child.signalCode}) before it was ready${logTail(log)}` };
@@ -297,7 +311,7 @@ function monitorFor(ctx: CellContext, child: ChildProcess): HealthMonitor {
     probe: async () => {
       const signal = timeoutSignal(ctx, HEALTH_TIMEOUT_MS);
       if (signal === null) return false;
-      const res = await fetch(`${ctx.base}/eve/v1/health`, { signal });
+      const res = await fetch(`${ctx.base}/eve/v1/health`, { headers: ctx.headers, signal });
       await res.arrayBuffer();
       return res.ok;
     },
@@ -310,7 +324,7 @@ async function createSession(ctx: CellContext, message: string): Promise<string 
   try {
     const res = await fetch(`${ctx.base}/eve/v1/session`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...ctx.headers },
       body: JSON.stringify({ message }),
       signal,
     });
@@ -331,13 +345,13 @@ async function createSession(ctx: CellContext, message: string): Promise<string 
 async function readStream(ctx: CellContext, sessionId: string): Promise<StreamRead> {
   const signal = timeoutSignal(ctx, REQUEST_TIMEOUT_MS);
   if (signal === null) return { ok: false, terminal: false, problem: "stream read failed: no time left before the cell deadline" };
-  return readSessionStream(ctx.base, sessionId, signal);
+  return readSessionStream(ctx.base, sessionId, signal, ctx.headers);
 }
 
 async function approve(ctx: CellContext, sessionId: string, interactionId: string): Promise<ApprovalAnswer> {
   const signal = timeoutSignal(ctx, REQUEST_TIMEOUT_MS);
   if (signal === null) return { ok: false, problem: `approval answer for ${interactionId} failed: no time left before the cell deadline` };
-  return answerApproval(ctx.base, sessionId, interactionId, signal);
+  return answerApproval(ctx.base, sessionId, interactionId, signal, ctx.headers);
 }
 
 /** Statuses after which the session's stream will not come back: the session is unknown or gone. */
@@ -347,11 +361,12 @@ export type StreamRead = { ok: true; stream: ParsedStream } | { ok: false; termi
 
 /**
  * The recorded history of a session (`follow=false` ends at the recorded tail). A failure keeps the HTTP status and
- * the start of the body, or the error; it is `terminal` when the session is unknown or gone (404, 410).
+ * the start of the body, or the error; it is `terminal` when the session is unknown or gone (404, 410). `headers` go with
+ * the request (the lab token under `eve start`).
  */
-export async function readSessionStream(base: string, sessionId: string, signal: AbortSignal): Promise<StreamRead> {
+export async function readSessionStream(base: string, sessionId: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<StreamRead> {
   try {
-    const res = await fetch(`${base}/eve/v1/session/${encodeURIComponent(sessionId)}/stream?follow=false`, { signal });
+    const res = await fetch(`${base}/eve/v1/session/${encodeURIComponent(sessionId)}/stream?follow=false`, { headers, signal });
     const text = await res.text();
     if (res.ok) return { ok: true, stream: parseStream(text) };
     return { ok: false, terminal: STREAM_GONE.has(res.status), problem: `stream read failed: ${httpProblem(res.status, text)}` };
@@ -362,12 +377,15 @@ export async function readSessionStream(base: string, sessionId: string, signal:
 
 export type ApprovalAnswer = { ok: true } | { ok: false; problem: string };
 
-/** Answer one open interaction with the "approve" option. A rejected answer keeps the HTTP status and the start of the body. */
-export async function answerApproval(base: string, sessionId: string, interactionId: string, signal: AbortSignal): Promise<ApprovalAnswer> {
+/**
+ * Answer one open interaction with the "approve" option. A rejected answer keeps the HTTP status and the start of the body.
+ * `headers` go with the request (the lab token under `eve start`).
+ */
+export async function answerApproval(base: string, sessionId: string, interactionId: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<ApprovalAnswer> {
   try {
     const res = await fetch(`${base}/eve/v1/session/${encodeURIComponent(sessionId)}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({ answers: [{ interactionId, optionId: "approve" }] }),
       signal,
     });
