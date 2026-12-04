@@ -3,7 +3,7 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 import github from "../channels/github.ts";
 import { boardThreadOf, toTarget } from "../lib/board.ts";
-import { canaryCallerError, canaryHandOffAuth, canaryHandOffMessage, canaryIssueOf, isCanaryVersion, parseCanaryReply } from "../lib/canary.ts";
+import { canaryCallerError, canaryHandOffAuth, canaryHandOffMessage, canaryIssueOf, canaryResultIn, isCanaryVersion } from "../lib/canary.ts";
 
 export default defineTool({
   description:
@@ -22,9 +22,7 @@ export default defineTool({
     const refused = canaryCallerError({ scheduled, boardThread, root, version });
     if (refused !== null) return { error: refused };
     // Only a result this profile replied in the thread is handed off: canary_comment reads it back from there.
-    const head = `Canary result for eve ${version}:`;
-    const replied = (await taskReplies(boardThread!)).some((reply) => reply.mine && reply.text.startsWith(head) && parseCanaryReply(reply.text)?.version === version);
-    if (!replied) return { error: `this thread has no canary result for eve ${version} yet: call run_canary first` };
+    if (canaryResultIn(await taskReplies(boardThread!), version) === null) return { error: `this thread has no canary result for eve ${version} yet: call run_canary first` };
     const issue = canaryIssueOf(process.env);
     if (issue === null) return { skipped: "no canary issue is configured" };
     // The key depends only on the version, so a resumed session (with a new call id) sends nothing new.

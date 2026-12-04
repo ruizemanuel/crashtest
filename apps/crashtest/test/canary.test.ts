@@ -14,6 +14,8 @@ import {
   canaryLabName,
   canaryMarker,
   canaryReplyText,
+  canaryRepliedIn,
+  canaryResultIn,
   canaryRunMessage,
   canaryThreadText,
   canaryVerdict,
@@ -323,6 +325,35 @@ test("the canary text names the runtime of the run and of the reference", () => 
   const changed: CanaryResult = { ...CHANGED, runtime: "start", base: { eve: "1.5.0", runtime: "start" } };
   assert.ok(canaryReplyText(changed).includes("| Tool | Cell | Field | eve 1.5.0 (eve start) | eve 1.7.0 (eve start) |"));
   assert.ok(canaryComment(changed).includes("recovery changed vs eve 1.5.0 (eve start) in 1 of 12 cells"));
+});
+
+// hand_off_canary, canary_comment and finishCanary read the result back from the release thread. On 2026-12-04 they
+// looked for "Canary result for eve <v>:", which a reply naming the runtime does not start with, so eve 1.8.0 and
+// 1.9.0 were rated and replied but never handed off to the canary issue.
+test("canaryResultIn finds this profile's result for a version, whether or not the reply names the runtime", () => {
+  const start: CanaryResult = { ...UNCHANGED, version: "1.8.0", cells: 8, runtime: "start", base: { eve: "1.5.0", runtime: "start" } };
+  const before: CanaryResult = { ...UNCHANGED, version: "1.6.1", cells: 8 };
+  const replies = [
+    { mine: false, text: canaryReplyText({ ...FAILED, version: "1.8.0" }) },
+    { mine: true, text: "Rating eve 1.8.0 in the lab." },
+    { mine: true, text: canaryReplyText(start) },
+    { mine: true, text: canaryReplyText(before) },
+  ];
+  assert.deepEqual(canaryResultIn(replies, "1.8.0"), start);
+  assert.deepEqual(canaryResultIn(replies, "1.6.1"), before);
+  assert.equal(canaryResultIn(replies, "1.9.0"), null);
+  assert.equal(canaryResultIn([{ mine: false, text: canaryReplyText(start) }], "1.8.0"), null);
+});
+
+// finishCanary never replies twice: a result reply of its own that it cannot read back still counts as replied.
+test("canaryRepliedIn sees this profile's result reply for a version, with or without the runtime, readable or not", () => {
+  const unreadable = "Canary result for eve 1.8.0 (eve start): recovery unchanged vs eve 1.5.0 (eve start) (8 cells, in lab).";
+  assert.equal(canaryResultIn([{ mine: true, text: unreadable }], "1.8.0"), null);
+  assert.equal(canaryRepliedIn([{ mine: true, text: unreadable }], "1.8.0"), true);
+  assert.equal(canaryRepliedIn([{ mine: true, text: canaryReplyText({ ...UNCHANGED, version: "1.6.1" }) }], "1.6.1"), true);
+  assert.equal(canaryRepliedIn([{ mine: true, text: "Canary result for eve 1.8.10: recovery unchanged" }], "1.8.1"), false);
+  assert.equal(canaryRepliedIn([{ mine: false, text: unreadable }], "1.8.0"), false);
+  assert.equal(canaryRepliedIn([{ mine: true, text: "Rating eve 1.8.0 in the lab." }], "1.8.0"), false);
 });
 
 test("parseCanaryReply reads runtime and base back, and still reads a reply written before them", () => {

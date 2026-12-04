@@ -92,14 +92,13 @@ export async function finishCanary(version: string, metadata: unknown, error?: s
   "use step";
   const { boardThreadOf } = await import("./board.ts");
   const { replyInTask, taskReplies } = await import("./board-client.ts");
-  const { canaryReplyText, parseCanaryReply } = await import("./canary.ts");
+  const { canaryRepliedIn, canaryReplyText, canaryResultIn } = await import("./canary.ts");
   const thread = boardThreadOf(metadata);
-  const head = `Canary result for eve ${version}:`;
-  const earlier = thread === null ? [] : (await taskReplies(thread)).filter((reply) => reply.mine && reply.text.startsWith(head));
-  let result = earlier.map((reply) => parseCanaryReply(reply.text)).find((parsed) => parsed !== null && parsed.version === version) ?? null;
+  const replies = thread === null ? [] : await taskReplies(thread);
+  let result = canaryResultIn(replies, version);
   if (result === null) {
     result = error === undefined ? await labResult(version) : { version, verdict: "failed", cells: 0, changes: [], error };
-    if (thread !== null && earlier.length === 0) await replyInTask(thread, canaryReplyText(result));
+    if (thread !== null && !canaryRepliedIn(replies, version)) await replyInTask(thread, canaryReplyText(result));
   }
   const box = await canaryLab(version);
   await box?.stop();

@@ -233,6 +233,26 @@ export function canaryReplyText(r: CanaryResult): string {
   return [...resultLines(r), "", `${FENCE}ct-canary`, JSON.stringify(r), FENCE].join("\n");
 }
 
+/**
+ * The result of `version` that this profile replied in a release thread, or null when it has not replied one. It goes
+ * by the reply's `ct-canary` block, not by its first words: a reply names the runtime after the version
+ * ("Canary result for eve 1.8.0 (eve start): …"), and replies written before the runtime existed do not.
+ */
+export function canaryResultIn(replies: readonly { mine: boolean; text: string }[], version: string): CanaryResult | null {
+  return (
+    replies
+      .filter((reply) => reply.mine)
+      .map((reply) => parseCanaryReply(reply.text))
+      .find((parsed) => parsed !== null && parsed.version === version) ?? null
+  );
+}
+
+/** Whether this profile already replied a result for `version`, even one whose `ct-canary` block it cannot read. */
+export function canaryRepliedIn(replies: readonly { mine: boolean; text: string }[], version: string): boolean {
+  const head = `Canary result for eve ${version}`;
+  return replies.some((reply) => reply.mine && reply.text.startsWith(head) && /^[: ]/.test(reply.text.slice(head.length)));
+}
+
 const FIELDS = new Set(["stars", "kind", "recovery", "outcome", "missing"]);
 
 function changeOf(value: unknown): CanaryChange | null {

@@ -1,6 +1,6 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { canaryComment, canaryCommentError, canaryIssueOf, parseCanaryReply } from "../lib/canary.ts";
+import { canaryComment, canaryCommentError, canaryIssueOf, canaryResultIn } from "../lib/canary.ts";
 
 export default defineTool({
   description:
@@ -16,12 +16,8 @@ export default defineTool({
     const { releaseThreads, taskReplies } = await import("../lib/board-client.ts");
     const thread = (await releaseThreads()).find((candidate) => candidate.version === version);
     if (thread === undefined) return { error: `Crashtest has no release thread for eve ${version}` };
-    const head = `Canary result for eve ${version}:`;
-    const result = (await taskReplies(thread.id))
-      .filter((reply) => reply.mine && reply.text.startsWith(head))
-      .map((reply) => parseCanaryReply(reply.text))
-      .find((parsed) => parsed !== null && parsed.version === version);
-    if (result === undefined || result === null) return { error: `the release thread of eve ${version} has no result yet` };
+    const result = canaryResultIn(await taskReplies(thread.id), version);
+    if (result === null) return { error: `the release thread of eve ${version} has no result yet` };
     // The GitHub channel posts this output as the comment, once: the comment carries the version's marker.
     return { canary: version, markdown: canaryComment(result) };
   },
