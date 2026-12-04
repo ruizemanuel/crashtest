@@ -64,7 +64,7 @@ test("smoke: run writes report, markdown and badge", E2E, async (t) => {
 
   assert.equal(
     run.stdout,
-    `Report: ${join(outDir, "report.md")}\nAgent rating: ★☆☆☆☆ (1/5) · 1 of 2 tools evaluated · In lab: ${report.lab.cells} cells · eve 1.5.0 · commit ${commitLabel(report.target)}\n`,
+    `Report: ${join(outDir, "report.md")}\nAgent rating: ★☆☆☆☆ (1/5) · 1 of 2 tools evaluated · In lab: ${report.lab.cells} cells · eve 1.5.0 (eve dev) · commit ${commitLabel(report.target)}\n`,
   );
   assert.match(run.stderr, /^\[crashtest\] naive baseline-1 a1 port=\d+$/m, "progress goes to stderr");
   assert.doesNotMatch(run.stdout + run.stderr + markdown, BANNED);
@@ -94,7 +94,7 @@ test("smoke: report builds the agent report from saved lanes", E2E, async (t) =>
   assert.ok(existsSync(join(copyOut, "report.md")), "report.md is written");
   assert.equal(
     run.stdout,
-    `Report: ${join(copyOut, "report.md")}\nAgent rating: ★☆☆☆☆ (1/5) · 1 of 1 tools evaluated · In lab: ${report.lab.cells} cells · eve 1.5.0 · commit ${commitLabel(report.target)}\n`,
+    `Report: ${join(copyOut, "report.md")}\nAgent rating: ★☆☆☆☆ (1/5) · 1 of 1 tools evaluated · In lab: ${report.lab.cells} cells · eve 1.5.0 (eve dev) · commit ${commitLabel(report.target)}\n`,
   );
 });
 
