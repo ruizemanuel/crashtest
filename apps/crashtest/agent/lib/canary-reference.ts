@@ -105,25 +105,25 @@ export const CANARY_REFERENCES = [
       },
       {
         "tool": "approval_naive",
-        "stars": 5,
+        "stars": 3,
         "cells": [
           {
             "cellId": "post-effect-fast-stable",
-            "kind": "clean",
+            "kind": "dup",
             "recovery": "interrupted",
-            "outcome": "abandoned"
+            "outcome": "success"
           },
           {
             "cellId": "post-effect-fast-fresh",
-            "kind": "clean",
+            "kind": "dup",
             "recovery": "interrupted",
-            "outcome": "abandoned"
+            "outcome": "success"
           },
           {
             "cellId": "post-effect-slow",
-            "kind": "clean",
+            "kind": "dup",
             "recovery": "interrupted",
-            "outcome": "abandoned"
+            "outcome": "success"
           },
           {
             "cellId": "post-settle",
