@@ -16,6 +16,9 @@ used the scripted mock model, so no tokens were spent):
   eve 1.6.1 (twice) and eve 1.7.0 read the same as it.
 - **A lane under `eve start` costs about half the CPU of one under `eve dev`**: a built server starts faster than
   `eve dev`, which compiles the app, and the build takes 3 to 5 s once per lab.
+- **Live on Vercel (2026-12-04)**, after the merge: an audit of the zoo through the App rated it as the e2e does under
+  `eve start`, in 1.43 minutes of Active CPU. The daily canary rated eve 1.8.0 and 1.9.0 unchanged under `eve start`,
+  but a check on the reply's first words kept both results off the canary issue; it is fixed.
 
 ## What changed in eve 1.7.0
 
@@ -115,8 +118,8 @@ runtimes fail it. The zoo's eve 1.7.0 e2e (`test/e2e/eve17.test.ts`) pins the sa
 `approval_naive`, plus 5 stars for `opkey_guard`.
 
 eve 1.7.0 keeps its "failed" comment on the canary issue: the canary does not rate a version twice. The table above
-is its measurement with the new engine. The first eve release after the deploy is rated under `eve start` by the
-daily canary.
+is its measurement with the new engine. The first releases after the deploy, eve 1.8.0 and 1.9.0, were rated under
+`eve start` by the daily canary ([Live on Vercel](#live-on-vercel)).
 
 ## Cost
 
@@ -134,14 +137,75 @@ for the zoo on eve 1.7.0, and the lanes took 57 to 60 s (`naive`), 67 s (`approv
 lane under `eve start` is cheaper because a built server starts faster than `eve dev`, which compiles the app; both
 tools still confirm their findings (9 runs each).
 
+## Live on Vercel
+
+On 2026-12-04, after PR #24 was merged, the agent was deployed with `CRASHTEST_ENGINE_REF` set to the merged commit
+`e41fa8e`, so the labs clone the new engine. The other settings stayed as in [M4](m4-ops.md#live-on-vercel), and
+`CRASHTEST_RUNTIME` is unset: the lab picks the runtime from the eve version.
+
+### An audit of the eve 1.7.0 zoo
+
+`@eve-crashtest audit packages/engine/test/fixtures/zoo17` on issue #25, at 11:56:40 UTC:
+
+| Step | After the comment |
+| --- | --- |
+| Lab `ct-a043cba511008` created | 13 s |
+| 3 lanes started on the board | 52 s |
+| Report posted | 2 min 20 s |
+
+The report reads "eve 1.7.0 (eve start) · commit e41fa8e", 24 cells: `naive` 3 stars, `approval_naive` 3 and
+`opkey_guard` 5, the stars that the zoo's eve 1.7.0 e2e pins, with its cells for `naive` and `approval_naive`. So
+`eve build` works in a Vercel Sandbox lab with the network cut, and `eve start` resumes each crashed session there.
+The build output was not inspected; `eve start` serving every cell means that eve built for `eve start`, not for
+Vercel.
+
+The lab used 1.43 minutes of Active CPU for its setup and the three lanes, which ran at the same time. That put the
+project at 39.1 minutes in 30 days.
+
+### The release canary under `eve start`
+
+eve 1.8.0 (2026-12-03) and 1.9.0 (2026-12-04) came out after the M4 canary run, so they were the first releases rated
+under `eve start` on Vercel. Before the schedule ran, the Docker gate at `e41fa8e` rated both like the reference:
+
+| eve | `naive` | `approval_naive` | vs eve 1.5.0 (eve start) | Process CPU: setup, `naive`, `approval_naive` |
+| --- | --- | --- | --- | --- |
+| 1.8.0 | 3★ | 3★ | 0 changes | 9.7 s, 27.2 s, 27.6 s |
+| 1.9.0 | 3★ | 3★ | 0 changes | 10.4 s, 30.9 s, 40.6 s |
+
+The schedule opened both release threads at about 13:11 UTC, not at 13:00, and created the labs `cn-eve-1-9-0` and
+`cn-eve-1-8-0` at 13:11:34. About two and a half minutes later each thread got one reply, written by the code:
+
+> Canary result for eve 1.8.0 (eve start): recovery unchanged vs eve 1.5.0 (eve start) (8 cells, in lab).
+
+and the same for eve 1.9.0. The labs used 1.57 minutes (eve 1.8.0) and 1.16 minutes (eve 1.9.0) of Active CPU, against
+3.3 to 3.7 minutes per version under `eve dev` in M4. That put the project at 41.83 minutes in 30 days.
+
+Neither result reached the canary issue. `hand_off_canary`, `canary_comment` and `finishCanary` looked for an own reply
+that starts with "Canary result for eve <v>:", and a reply that names the runtime does not. So `hand_off_canary`
+answered that the thread had no result yet, and no GitHub session started: Agent Runs shows the two board sessions
+calling `run_canary` and then `hand_off_canary`, and no other session. `finishCanary` used the same check to never
+reply twice, so a repeated step would have rated the release again and replied a second time. The unit tests covered
+the reply text and its parser apart, never a reply naming the runtime read back by these three.
+
+The three now go by the reply's `ct-canary` block (`canaryResultIn`), and `finishCanary` also counts a result reply of
+its own that it cannot read (`canaryRepliedIn`), as before. The canary does not rate a version twice, and only the
+schedule's sessions can hand a result off, so the fix does not post these two results: they stay in their release
+threads.
+
+### Upstream
+
+The `eve dev --resume` behavior is reported as [vercel/eve#7293](https://github.com/vercel/eve/issues/7293), still
+present in eve 1.9.0. eve's triage accepted it as a p2 CLI bug, separate from vercel/eve#7282 (the in-process runtime
+answers 503 instead of 404 for an unknown session).
+
 ## Limits
 
 - Under `eve start`, a tool that needs eve's sandbox may find none in the sealed lab: `eve build` warns that
   production builds do not fall back to `just-bash`. Its baseline then fails and it is not evaluated. No tool of the
   zoo needs the sandbox, so this is not measured.
-- The engine was tested on eve 1.5.0 and 1.7.0. Later versions are rated by the daily canary only; a version that
-  breaks the `eve start` path shows up there as failed, and `CRASHTEST_RUNTIME` can force the other runtime without a
-  new engine.
+- The engine's e2e runs on eve 1.5.0 and 1.7.0; the Docker gate also rated eve 1.8.0 and 1.9.0. Later versions are
+  rated by the daily canary only; a version that breaks the `eve start` path shows up there as failed, and
+  `CRASHTEST_RUNTIME` can force the other runtime without a new engine.
 - Ratings under `eve start` and under `eve dev` are not comparable tool by tool: the same tool can get more stars
   under `eve start` (see the table above). The report always names the runtime.
 - On Vercel, an app runs on Vercel Workflow, neither of the lab's runtimes. Which crash points store what there was
