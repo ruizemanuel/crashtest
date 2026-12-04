@@ -46,7 +46,7 @@ function setup(t: TestContext, stdout: string, toolFiles: string[], eveDts: Reco
   for (const [rel, content] of Object.entries(eveDts)) put(join(root, "eve", "dist"), rel, content);
   put(labDir, "eve-info.stub", stdout);
   for (const file of toolFiles) put(labDir, `agent/tools/${file}`, "export default {};\n");
-  return { appDir: join(root, "app"), outDir: join(root, "app", ".crashtest"), labDir, eveBin: join(root, "eve", "bin", "eve.js"), eveVersion: "1.5.0" };
+  return { appDir: join(root, "app"), outDir: join(root, "app", ".crashtest"), labDir, eveBin: join(root, "eve", "bin", "eve.js"), eveVersion: "1.5.0", runtime: "dev" };
 }
 
 test("tools are the authored files that eve lists, sorted, with their schemas; the rest is skipped", async (t) => {
@@ -59,7 +59,7 @@ test("tools are the authored files that eve lists, sorted, with their schemas; t
   assert.deepEqual(discovery.tools.map((tool) => tool.file), ["agent/tools/naive.mts", "agent/tools/readonly.ts"]);
   assert.deepEqual(discovery.tools[0]!.inputSchema, { type: "object", properties: { to: { type: "string" } } });
   assert.deepEqual(discovery.skipped, [{ name: "ghost", reason: SKIP_NOT_LISTED }]);
-  assert.deepEqual(discovery.eve, { version: "1.5.0", capabilities: { replayNever: false } });
+  assert.deepEqual(discovery.eve, { version: "1.5.0", runtime: "dev", capabilities: { replayNever: false } });
 });
 
 test("a file that only disables a framework tool is neither a tool nor skipped", async (t) => {
@@ -103,7 +103,12 @@ test("config.tools.exclude removes tools from the run and reports them", async (
 
 test("an app without agent/tools has no tools", async (t) => {
   const lab = setup(t, JSON.stringify(info()), []);
-  assert.deepEqual(await discover(lab, {}), { tools: [], skipped: [], eve: { version: "1.5.0", capabilities: { replayNever: false } } });
+  assert.deepEqual(await discover(lab, {}), { tools: [], skipped: [], eve: { version: "1.5.0", runtime: "dev", capabilities: { replayNever: false } } });
+});
+
+test("discovery reports the lab's runtime with the eve version", async (t) => {
+  const lab = { ...setup(t, JSON.stringify(info()), ["naive.ts"]), runtime: "start" as const };
+  assert.equal((await discover(lab, {})).eve.runtime, "start");
 });
 
 test("lines around the JSON object are tolerated", async (t) => {
@@ -176,7 +181,7 @@ test("eve info runs with the config's env", async (t) => {
 
 test("discovery runs in a directory of its own lab, so lanes of two tools can discover at once", () => {
   const outDir = join("/app", ".crashtest");
-  const lab = (labDir: string): Lab => ({ appDir: "/app", outDir, labDir, eveBin: "eve", eveVersion: "1.5.0" });
+  const lab = (labDir: string): Lab => ({ appDir: "/app", outDir, labDir, eveBin: "eve", eveVersion: "1.5.0", runtime: "dev" });
   assert.equal(discoverRunDir(lab(join(outDir, "lab"))), join(outDir, "runs", "_discover"));
   assert.equal(discoverRunDir(lab(join(outDir, "lab-lane-send_email"))), join(outDir, "runs", "_discover-lab-lane-send_email"));
   assert.notEqual(discoverRunDir(lab(join(outDir, "lab-lane-a"))), discoverRunDir(lab(join(outDir, "lab-lane-b"))));

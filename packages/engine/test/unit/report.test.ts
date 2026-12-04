@@ -263,6 +263,11 @@ test("the Markdown opens with the title and the lab line", () => {
   assert.ok(md.endsWith("\n") && !md.endsWith("\n\n"));
 });
 
+test("the lab line names the eve runtime when the report has one", () => {
+  const md = renderMarkdown(buildReport({ appDir: tmpdir(), eve: { ...EVE, version: "1.7.0", runtime: "start" }, lanes: everyLevel(), skipped: MISSING, now: NOW, git: GIT }));
+  assert.equal(md.split("\n")[2], "In lab: 30 cells · eve 1.7.0 (eve start) · commit abc1234 · 2026-12-02");
+});
+
 test("what holds up comes before the findings, the findings run worst first, and not-evaluated tools come last", () => {
   const md = renderMarkdown(report());
   const order = ["### What already holds up", "### Findings", "### Not evaluated", "<details><summary>Evidence</summary>"].map((h) => md.indexOf(h));

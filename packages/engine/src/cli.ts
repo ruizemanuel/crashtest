@@ -14,7 +14,7 @@ import { applyFix, fixSummary, fixTool, isVerdictKind, usableRatings } from "./f
 import { engineVersion } from "./paths.ts";
 import { renderBadge } from "./report/badge.ts";
 import { readGit } from "./report/build.ts";
-import { commitLabel, starString } from "./report/format.ts";
+import { commitLabel, eveLabel, starString } from "./report/format.ts";
 import type { EveFacts, LaneResult, Report, Stars, ToolRating } from "./types.ts";
 
 const USAGE = `crashtest ${engineVersion} - crash-test ratings for eve agents
@@ -193,9 +193,9 @@ function duration(seconds: number): string {
   return seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 }
 
-function planText(plan: AuditPlan): string {
+export function planText(plan: AuditPlan): string {
   const cells = plan.tools.reduce((sum, tool) => sum + tool.cells.length, 0);
-  const lines = [`eve ${plan.eve.version} · replay: "never" ${plan.eve.capabilities.replayNever ? "available" : "not available"}`];
+  const lines = [`${eveLabel(plan.eve)} · replay: "never" ${plan.eve.capabilities.replayNever ? "available" : "not available"}`];
   lines.push(plan.tools.length === 0 ? "No tools to crash-test." : `Tools to crash-test: ${plan.tools.map((tool) => tool.name).join(", ")}`);
   for (const skip of plan.skipped) lines.push(`Skipped ${skip.name}: ${skip.reason}`);
   lines.push(`Plan: ${cells} cells, about ${duration(plan.estimatedSeconds)} before confirmation runs`);
@@ -204,12 +204,17 @@ function planText(plan: AuditPlan): string {
 
 function laneLine(lane: LaneResult, eve: EveFacts): string {
   const reason = lane.rating.na === undefined ? "" : ` (${lane.rating.na.reason})`;
-  return `${lane.tool}: ${ratingText(lane.rating.stars)}${reason} · In lab: ${lane.runs} cells · eve ${eve.version}\n`;
+  return `${lane.tool}: ${ratingText(lane.rating.stars)}${reason} · In lab: ${lane.runs} cells · ${eveLabel(eve)}\n`;
+}
+
+/** What `lane --json` prints: the lane, with the eve facts it ran on (the canary reads the runtime from them). */
+export function laneOutput(lane: LaneResult, eve: EveFacts): LaneResult & { eve: EveFacts } {
+  return { ...lane, eve };
 }
 
 function agentLine(r: Report): string {
   const { stars, evaluated, total } = r.agent;
-  return `Agent rating: ${ratingText(stars)} · ${evaluated} of ${total} tools evaluated · In lab: ${r.lab.cells} cells · eve ${r.eve.version} · commit ${commitLabel(r.target)}\n`;
+  return `Agent rating: ${ratingText(stars)} · ${evaluated} of ${total} tools evaluated · In lab: ${r.lab.cells} cells · ${eveLabel(r.eve)} · commit ${commitLabel(r.target)}\n`;
 }
 
 /** What `run` and `report` print once the report files are written. */
@@ -310,7 +315,7 @@ async function execute(c: Command): Promise<number> {
     case "lane": {
       const config = loadConfig(c.app, c.config);
       const { lane, eve } = await auditLane({ appDir: c.app, tool: c.tool, config, keepLab: c.keepLab, onProgress: progress });
-      process.stdout.write(c.json ? json(lane) : laneLine(lane, eve));
+      process.stdout.write(c.json ? json(laneOutput(lane, eve)) : laneLine(lane, eve));
       return 0;
     }
     case "report": {

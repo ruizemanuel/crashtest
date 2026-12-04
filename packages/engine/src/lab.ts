@@ -5,6 +5,8 @@ import { assertSupportedEve, preloadImportFlag, resolveEveBin, withPreload } fro
 import type { CrashtestConfig } from "./config.ts";
 import { EngineError } from "./errors.ts";
 import { preloadPath } from "./paths.ts";
+import { runtimeFor } from "./runtime.ts";
+import type { Runtime } from "./types.ts";
 
 /** A disposable copy of the app. It lives inside the app, so Node finds the app's node_modules by walking up. */
 export interface Lab {
@@ -13,6 +15,8 @@ export interface Lab {
   labDir: string;
   eveBin: string;
   eveVersion: string;
+  /** How cells serve the app: `eve dev`, or `eve build` then `eve start` (see runtime.ts). */
+  runtime: Runtime;
 }
 
 // Everything crashtest writes in the output directory except the report and the badge, which can be committed.
@@ -30,7 +34,7 @@ export function isNeverCopied(rel: string): boolean {
 }
 
 /** Copy the app into a fresh lab directory and return where eve lives for it. The source tree is never modified. */
-export function createLab(appDir: string, opts: { outDir?: string; labDir?: string } = {}): Lab {
+export function createLab(appDir: string, opts: { outDir?: string; labDir?: string; env?: NodeJS.ProcessEnv } = {}): Lab {
   const app = resolve(appDir);
   const outDir = resolve(opts.outDir ?? join(app, ".crashtest"));
   const labDir = resolve(opts.labDir ?? join(outDir, "lab"));
@@ -39,6 +43,7 @@ export function createLab(appDir: string, opts: { outDir?: string; labDir?: stri
   // The lab sits inside the app, so eve resolves upward; failing here touches nothing on disk.
   const eve = resolveEveBin(labDir);
   assertSupportedEve(eve.version, app);
+  const runtime = runtimeFor(eve.version, opts.env ?? process.env);
 
   // The output directory (and the lab in it) is never copied into the lab itself.
   const outputDirs = [toPosix(relative(app, outDir))];
@@ -57,7 +62,7 @@ export function createLab(appDir: string, opts: { outDir?: string; labDir?: stri
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, ".gitignore"), OUT_GITIGNORE);
 
-  return { appDir: app, outDir, labDir, eveBin: eve.bin, eveVersion: eve.version };
+  return { appDir: app, outDir, labDir, eveBin: eve.bin, eveVersion: eve.version, runtime };
 }
 
 /** Delete the lab copy. The output directory (runs, reports) stays. Refuses a lab that is not where `createLab` puts it. */

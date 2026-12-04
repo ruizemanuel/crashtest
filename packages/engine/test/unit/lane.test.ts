@@ -18,7 +18,7 @@ type Outcome =
   | "invalid" // a crash run that timed out
   | "startup"; // a baseline whose dev server never took the session
 
-const LAB: Lab = { appDir: "/app", outDir: "/app/.crashtest", labDir: "/app/.crashtest/lab", eveBin: "eve", eveVersion: "1.5.0" };
+const LAB: Lab = { appDir: "/app", outDir: "/app/.crashtest", labDir: "/app/.crashtest/lab", eveBin: "eve", eveVersion: "1.5.0", runtime: "dev" };
 
 const SCHEMA = {
   type: "object",

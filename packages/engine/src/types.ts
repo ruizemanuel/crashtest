@@ -60,7 +60,10 @@ export interface ToolRating {
   summary: string; recommendation: string; cells: CellVerdict[];
 }
 export interface LaneResult { tool: string; rating: ToolRating; runs: number; wallMs: number }
-export interface EveFacts { version: string; capabilities: { replayNever: boolean } }
+/** How the lab serves the app: `eve dev` (up to eve 1.6), or `eve build` then `eve start` (from eve 1.7.0). */
+export type Runtime = "dev" | "start";
+/** `runtime` is absent in lane files and reports written before it existed; those always ran `eve dev`. */
+export interface EveFacts { version: string; runtime?: Runtime; capabilities: { replayNever: boolean } }
 export interface Report {
   schemaVersion: 1; engine: { name: "eve-crashtest"; version: string }; createdAt: string;
   target: { name: string; commit: string | null; dirty: boolean }; eve: EveFacts;

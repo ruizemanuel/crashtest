@@ -3,7 +3,9 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EngineError } from "../errors.ts";
-import type { EveFacts, LaneResult } from "../types.ts";
+import type { EveFacts, LaneResult, Runtime } from "../types.ts";
+
+const RUNTIMES: readonly Runtime[] = ["dev", "start"];
 
 interface LaneFile {
   schemaVersion: 1;
@@ -65,6 +67,9 @@ export function readLaneFiles(appDir: string): { eve: EveFacts; lanes: LaneResul
   });
   const versions = [...new Set(files.map((file) => file.eve.version))];
   if (versions.length > 1) throw new EngineError(`the saved lanes in ${dir} ran on different eve versions: ${versions.join(", ")}; run the lanes again`);
+  // A lane saved before runtimes were recorded ran `eve dev`.
+  const runtimes = RUNTIMES.filter((runtime) => files.some((file) => (file.eve.runtime ?? "dev") === runtime));
+  if (runtimes.length > 1) throw new EngineError(`the saved lanes in ${dir} ran on different eve runtimes: ${runtimes.join(", ")}; run the lanes again`);
 
   const lanes = files.map((file) => file.lane).sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0));
   return { eve: files[0]!.eve, lanes };

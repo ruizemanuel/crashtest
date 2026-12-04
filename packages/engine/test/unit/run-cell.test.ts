@@ -113,7 +113,7 @@ function stubLab(t: TestContext, mode: string): Lab {
   writeFileSync(join(labDir, "stub-mode"), mode);
   const eveBin = join(root, "eve-stub.cjs");
   writeFileSync(eveBin, STUB_EVE);
-  return { appDir: join(root, "app"), outDir, labDir, eveBin, eveVersion: "0.0.0-stub" };
+  return { appDir: join(root, "app"), outDir, labDir, eveBin, eveVersion: "0.0.0-stub", runtime: "dev" };
 }
 
 function stubCell(lab: Lab, timeoutMs: number): Parameters<typeof runCell>[0] {

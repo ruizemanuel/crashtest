@@ -44,6 +44,18 @@ test("readLaneFiles with no lanes directory is an EngineError naming the path", 
   );
 });
 
+test("saved lanes of two runtimes are refused, and a lane saved before runtimes counts as eve dev", (t) => {
+  const app = tempApp(t);
+  writeLaneFile(app, EVE, lane("alpha"));
+  writeLaneFile(app, { ...EVE, runtime: "dev" }, lane("beta"));
+  assert.deepEqual(readLaneFiles(app).lanes.map((saved) => saved.tool), ["alpha", "beta"]);
+  writeLaneFile(app, { ...EVE, runtime: "start" }, lane("gamma"));
+  assert.throws(
+    () => readLaneFiles(app),
+    (err: unknown) => err instanceof EngineError && /ran on different eve runtimes: dev, start; run the lanes again/.test(err.message),
+  );
+});
+
 test("lane files with different eve versions are an EngineError naming both", (t) => {
   const app = tempApp(t);
   writeLaneFile(app, EVE, lane("alpha"));

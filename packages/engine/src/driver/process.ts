@@ -25,20 +25,32 @@ export const MIN_EVE_VERSION = "1.2.0";
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
+/** The numeric parts of an eve version and whether it is a prerelease; null for anything that is not semver. */
+export function parseEveVersion(version: string): { parts: [number, number, number]; prerelease: boolean } | null {
+  const match = SEMVER.exec(version);
+  if (match === null) return null;
+  const parts = match.slice(1, 4).map(Number) as [number, number, number];
+  return { parts, prerelease: version.startsWith(`${parts.join(".")}-`) };
+}
+
 /** Throws an `EngineError` unless `version` (the eve installed for `appDir`) is `MIN_EVE_VERSION` or later; a prerelease of the floor is below it. */
 export function assertSupportedEve(version: string, appDir: string): void {
-  const match = SEMVER.exec(version);
-  if (match === null) throw new EngineError(`cannot read the version of the eve installed for ${appDir} (${JSON.stringify(version)})`);
-  const have = match.slice(1, 4).map(Number);
-  const floor = MIN_EVE_VERSION.split(".").map(Number);
-  const isPrerelease = version.startsWith(`${match.slice(1, 4).join(".")}-`);
-  let cmp = 0;
-  for (let i = 0; i < 3 && cmp === 0; i++) cmp = have[i]! - floor[i]!;
-  if (cmp < 0 || (cmp === 0 && isPrerelease)) {
+  const parsed = parseEveVersion(version);
+  if (parsed === null) throw new EngineError(`cannot read the version of the eve installed for ${appDir} (${JSON.stringify(version)})`);
+  const cmp = compareParts(parsed.parts, MIN_EVE_VERSION);
+  if (cmp < 0 || (cmp === 0 && parsed.prerelease)) {
     throw new EngineError(
       `eve ${version} is installed for ${appDir}, but crashtest needs eve ${MIN_EVE_VERSION} or later (older versions lack mockModel in eve/evals and eve dev --resume): upgrade eve in the app`,
     );
   }
+}
+
+/** `have` against a `major.minor.patch` floor: negative below it, 0 on it, positive above it. */
+export function compareParts(have: readonly [number, number, number], floor: string): number {
+  const want = floor.split(".").map(Number);
+  let cmp = 0;
+  for (let i = 0; i < 3 && cmp === 0; i++) cmp = have[i]! - want[i]!;
+  return cmp;
 }
 
 /** `--import=<file URL>` for NODE_OPTIONS; the URL form is required on Windows and encodes spaces. */

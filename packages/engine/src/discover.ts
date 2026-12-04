@@ -59,7 +59,7 @@ export async function discover(lab: Lab, config: CrashtestConfig): Promise<Disco
   return {
     tools: tools.sort(byName),
     skipped: [...skipped].map(([name, reason]) => ({ name, reason })).sort(byName),
-    eve: { version: lab.eveVersion, capabilities: { replayNever: declaresReplayNever(lab.eveBin) } },
+    eve: { version: lab.eveVersion, runtime: lab.runtime, capabilities: { replayNever: declaresReplayNever(lab.eveBin) } },
   };
 }
 

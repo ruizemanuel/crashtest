@@ -14,7 +14,7 @@ function setup(t: TestContext): { lab: Lab; app: string; labDir: string; outside
   const labDir = join(root, "app", ".crashtest", "lab");
   const outside = join(root, "outside");
   for (const dir of [app, labDir, outside]) mkdirSync(dir, { recursive: true });
-  return { lab: { appDir: app, outDir: join(app, ".crashtest"), labDir, eveBin: "eve", eveVersion: "1.5.0" }, app, labDir, outside };
+  return { lab: { appDir: app, outDir: join(app, ".crashtest"), labDir, eveBin: "eve", eveVersion: "1.5.0", runtime: "dev" }, app, labDir, outside };
 }
 
 function put(file: string, text: string): void {

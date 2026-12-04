@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { main } from "../../src/cli.ts";
+import { laneOutput, main, planText } from "../../src/cli.ts";
+import { rateTool } from "../../src/rate.ts";
+import type { EveFacts, LaneResult } from "../../src/types.ts";
 import { captureStderr, captureStdout, type Capture } from "./capture.ts";
 
 const active: Capture[] = [];
@@ -71,6 +73,18 @@ test("the CLI process handles SIGINT, SIGTERM and SIGHUP alike, exiting with 128
     const result = spawnSync(process.execPath, [`--import=${emit}`, cli, "--version"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(result.status, code, `${signal}: ${result.stderr}`);
   }
+});
+
+test("the plan's first line names the eve version and its runtime", () => {
+  const eve: EveFacts = { version: "1.7.0", runtime: "start", capabilities: { replayNever: false } };
+  const text = planText({ eve, tools: [{ name: "naive", cells: ["baseline-1"] }], skipped: [], estimatedSeconds: 15 });
+  assert.equal(text.split("\n")[0], 'eve 1.7.0 (eve start) · replay: "never" not available');
+});
+
+test("lane --json prints the lane with the eve facts it ran on", () => {
+  const eve: EveFacts = { version: "1.7.0", runtime: "start", capabilities: { replayNever: false } };
+  const lane: LaneResult = { tool: "naive", rating: rateTool({ tool: "naive", approval: false, cells: [], identity: [], identitySource: "default" }), runs: 0, wallMs: 0 };
+  assert.deepEqual(laneOutput(lane, eve), { ...lane, eve });
 });
 
 test("unknown command exits 2 with usage on stderr", async () => {

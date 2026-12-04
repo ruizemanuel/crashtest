@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { EngineError } from "../../src/errors.ts";
+import { ConfigError, EngineError } from "../../src/errors.ts";
 import { preloadImportFlag } from "../../src/driver/process.ts";
 import { configEnv, createLab, labEnv, preloadedLabEnv, removeLab } from "../../src/lab.ts";
 import { preloadPath } from "../../src/paths.ts";
@@ -302,6 +302,26 @@ test("createLab refuses an eve older than 1.2.0 before copying anything", () => 
       (err: unknown) => err instanceof EngineError && /eve 0\.7\.4 is installed/.test(err.message) && /needs eve 1\.2\.0 or later/.test(err.message),
     );
     assert.equal(existsSync(join(app, ".crashtest", "lab")), false);
+  });
+});
+
+test("createLab decides the runtime and refuses an invalid override before it touches the disk", () => {
+  withTemp((root) => {
+    const app = join(root, "app");
+    seedApp(app);
+    const labDir = join(app, ".crashtest", "lab");
+    assert.equal(createLab(app, { env: {} }).runtime, "dev");
+    assert.equal(createLab(app, { env: { CRASHTEST_RUNTIME: "start" } }).runtime, "start");
+    rmSync(labDir, { recursive: true, force: true });
+
+    assert.throws(
+      () => createLab(app, { env: { CRASHTEST_RUNTIME: "prod" } }),
+      (err: unknown) => err instanceof ConfigError && /CRASHTEST_RUNTIME must be "dev" or "start", got "prod"/.test(err.message),
+    );
+    assert.equal(existsSync(labDir), false);
+
+    put(app, "node_modules/eve/package.json", JSON.stringify({ name: "eve", version: "1.7.0", bin: { eve: "bin/eve.js" } }));
+    assert.equal(createLab(app, { env: {} }).runtime, "start");
   });
 });
 
