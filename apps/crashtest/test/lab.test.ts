@@ -19,6 +19,7 @@ import {
   laneJobStatus,
   seal,
   setupScript,
+  runtimeEnvPrefix,
   shellQuote,
   startCrashtestJob,
   startJob,
@@ -397,6 +398,16 @@ test("canarySetupScript installs the engine and the zoo, bumps eve past the rele
   assert.ok(script.includes("> .ct/eve-version"));
   assert.ok(script.indexOf("add --config") < script.indexOf("> .ct/eve-version"));
   for (const bad of ["1.7", "latest", "1.7.0; rm -rf /", "1.7.0-rc.1"]) assert.throws(() => canarySetupScript(bad), LabInputError, bad);
+});
+
+test("lab commands carry CRASHTEST_RUNTIME only when the agent has it set", () => {
+  assert.equal(runtimeEnvPrefix({}), "");
+  const plain = crashtestCommand(spec(), ["lane", "--tool", "naive"], {});
+  assert.equal(plain, `${CRASHTEST} 'lane' '--tool' 'naive' --app 'examples/acme-support'`);
+  assert.equal(crashtestCommand(spec(), ["lane", "--tool", "naive"], { CRASHTEST_RUNTIME: " " }), plain);
+  assert.equal(crashtestCommand(spec(), ["lane", "--tool", "naive"], { CRASHTEST_RUNTIME: " start " }), `CRASHTEST_RUNTIME='start' ${plain}`);
+  assert.equal(canaryLaneCommand("naive", { CRASHTEST_RUNTIME: "x'y" }), `CRASHTEST_RUNTIME=${shellQuote("x'y")} ${canaryLaneCommand("naive", {})}`);
+  assert.equal(shellQuote("x'y"), "'x'\\''y'");
 });
 
 test("canaryLaneCommand runs the engine from the clone on the zoo", () => {

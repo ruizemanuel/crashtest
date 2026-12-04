@@ -32,7 +32,7 @@ docker exec "$name" bash --noprofile --norc -c "set -euo pipefail
   apt-get update -qq >/dev/null && apt-get install -y -qq lsof time >/dev/null
   git config --global --add safe.directory '*'
   git clone -q /src /work/crashtest"
-echo "canary-docker: $(docker exec "$name" git -C /work/crashtest rev-parse --short HEAD) on eve $version"
+echo "canary-docker: $(docker exec "$name" git -C /work/crashtest rev-parse --short HEAD) on eve $version${CRASHTEST_RUNTIME:+ (CRASHTEST_RUNTIME=$CRASHTEST_RUNTIME)}"
 
 printf '%s' "$setup" | docker exec -i "$name" bash --noprofile --norc -c 'cat > /work/setup.sh'
 inside /usr/bin/time -v -o /work/setup.time bash --noprofile --norc /work/setup.sh > "$out/setup.log" 2>&1 || {

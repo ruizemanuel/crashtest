@@ -171,9 +171,18 @@ export function setupScript(spec: LabSpec): string {
   ].join("\n");
 }
 
+/**
+ * `CRASHTEST_RUNTIME=<value> ` when the agent has the engine's runtime override set (not blank), else nothing: a lab
+ * command carries it into the sandbox, so an operator can force `eve dev` or `eve start` without a new engine release.
+ */
+export function runtimeEnvPrefix(env: Record<string, string | undefined> = process.env): string {
+  const value = env.CRASHTEST_RUNTIME?.trim() ?? "";
+  return value === "" ? "" : `CRASHTEST_RUNTIME=${shellQuote(value)} `;
+}
+
 /** A `crashtest` command line, run from the repo root (the sandbox's working directory). */
-export function crashtestCommand(spec: LabSpec, args: string[]): string {
-  return `node .ct/engine/packages/engine/src/cli.ts ${args.map(shellQuote).join(" ")} --app ${shellQuote(spec.appDir)}`;
+export function crashtestCommand(spec: LabSpec, args: string[], env: Record<string, string | undefined> = process.env): string {
+  return `${runtimeEnvPrefix(env)}node .ct/engine/packages/engine/src/cli.ts ${args.map(shellQuote).join(" ")} --app ${shellQuote(spec.appDir)}`;
 }
 
 /** The audit's lab: found by name or created with the install policy, then set up once. */
@@ -379,8 +388,8 @@ export function canarySetupScript(version: string): string {
 }
 
 /** A canary lane: the engine run from the clone on the zoo, its `LaneResult` JSON on stdout. */
-export function canaryLaneCommand(tool: string): string {
-  return `node packages/engine/src/cli.ts ${["lane", "--tool", validateTool(tool), "--json"].map(shellQuote).join(" ")} --app ${shellQuote(CANARY_APP)}`;
+export function canaryLaneCommand(tool: string, env: Record<string, string | undefined> = process.env): string {
+  return `${runtimeEnvPrefix(env)}node packages/engine/src/cli.ts ${["lane", "--tool", validateTool(tool), "--json"].map(shellQuote).join(" ")} --app ${shellQuote(CANARY_APP)}`;
 }
 
 /** The canary lab of `version`: found by name or created from the engine repository at `engineRef`, then set up once. */

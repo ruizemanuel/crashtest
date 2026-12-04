@@ -149,6 +149,11 @@ test("laneContextOf returns only the tool file, the baseline error and the confi
   assert.ok("error" in laneContextOf({ source: null, config: null }, failed), "a missing tool file is refused");
 });
 
+test("laneContextOf refuses a lane whose build failed: no config can fix it", () => {
+  const context = laneContextOf({ source: "x", config: null }, { na: { reason: "build-failed", detail: "eve build exited with code 1" } });
+  assert.ok("error" in context, JSON.stringify(context));
+});
+
 test("personAnswerOf reads the person's last answer from Crashtest's own replies", () => {
   const worker = { text: "Lane reserve_stock is blocked: which SKU should the scenario reserve?", mine: true };
   assert.equal(personAnswerOf([]), null, "a first claim has no answer");

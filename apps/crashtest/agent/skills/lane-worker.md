@@ -20,7 +20,9 @@ person unblocked it. Starting over repeats no work: a lane that already ran answ
 ## 2. A lane
 
 1. Call `run_lane` with the `auditId` and the `tool`.
-2. When it returns `na: "baseline-failed"`, follow "When the baseline failed" below.
+2. When it returns `na: "baseline-failed"`, follow "When the baseline failed" below. A lane with `na: "build-failed"` is
+   never retried: the app does not build with `eve build`, and no config or answer changes that, so complete it as in
+   step 3.
 3. When it returns any other result, call `complete_task` with the result as compact JSON:
    `{"tool", "stars", "na", "runs"}` with the values `run_lane` returned.
 4. When it returns `error`, call `complete_task` with `{"tool", "error"}`. Never call `fail_task` for a lane: the

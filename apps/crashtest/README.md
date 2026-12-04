@@ -134,6 +134,7 @@ gets at most two retries and asks one question at most: a task a person answered
 | `CRASHTEST_LANES` | `board` fans the lanes of a GitHub audit out on the Vercel Board. Anything else, or unset, runs them one after another. |
 | `CRASHTEST_BOARD_ADMINS` | Comma-separated GitHub logins that may create, list and remove board watches. Empty or unset allows nobody. |
 | `CRASHTEST_LANE_SLOTS` | How many lanes run at the same time in one lab, 1 to 4. Default 4. |
+| `CRASHTEST_RUNTIME` | `dev` or `start`: forces the eve runtime of every lab and canary lane (the engine's override). Unset: `eve start` from eve 1.7.0, `eve dev` below it. |
 
 The models go through Vercel AI Gateway with the deployment's OIDC token; the lab sandboxes use the same token.
 
