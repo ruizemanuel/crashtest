@@ -13,6 +13,9 @@ import type { ToolInfo } from "../../src/types.ts";
 /** The engine's own eve test app: one tool per rating case. */
 export const zooDir: string = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "zoo");
 
+/** The zoo on eve 1.7.0, a few of its tools, for the `eve start` runtime. */
+export const zoo17Dir: string = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "zoo17");
+
 /** The `crashtest` bin, run from its TypeScript source. */
 export const cliPath: string = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "cli.ts");
 

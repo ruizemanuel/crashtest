@@ -110,6 +110,7 @@ jobs:
           name: crashtest-runs-${{ matrix.shard }}
           path: |
             packages/engine/test/fixtures/zoo/.crashtest/runs/**
+            packages/engine/test/fixtures/zoo17/.crashtest/runs/**
             examples/acme-support/.crashtest/e2e-copy/.crashtest/runs/**
           # The runs live under a hidden directory, which upload-artifact skips by default.
           include-hidden-files: true

@@ -8,3 +8,4 @@ minimumReleaseAgeExclude:
   - '@ai-sdk/gateway@4.0.155'
   - '@ai-sdk/provider-utils@5.0.84'
   - ai@7.0.182
+  - eve@1.7.0
