@@ -17,9 +17,24 @@ const FENCE = "```";
 
 export type CellSignature = { cellId: string; kind: string; recovery: string; outcome: string };
 export type ToolSignature = { tool: string; stars: number | null; cells: CellSignature[] };
-export type CanaryReference = { eve: string; tools: ToolSignature[] };
+/** How the engine served the zoo: `eve dev` up to eve 1.6, `eve start` from eve 1.7.0 (or as CRASHTEST_RUNTIME forces). */
+export type CanaryRuntime = "dev" | "start";
+/** What two Docker runs of the zoo read on one eve version and runtime: one entry per runtime. */
+export type CanaryReference = { eve: string; runtime: CanaryRuntime; tools: ToolSignature[] };
 export type CanaryChange = { tool: string; cellId: string | null; field: "stars" | "kind" | "recovery" | "outcome" | "missing"; before: string; after: string };
-export type CanaryResult = { version: string; verdict: "unchanged" | "changed" | "failed"; cells: number; changes: CanaryChange[]; error?: string };
+/**
+ * `runtime` is the runtime the lanes ran with and `base` the reference they were compared with; both are absent in
+ * results written before runtimes, which ran `eve dev` against eve `CANARY_BASE`.
+ */
+export type CanaryResult = {
+  version: string;
+  verdict: "unchanged" | "changed" | "failed";
+  cells: number;
+  changes: CanaryChange[];
+  error?: string;
+  runtime?: CanaryRuntime;
+  base?: { eve: string; runtime: CanaryRuntime };
+};
 
 /** A stable eve version, `major.minor.patch`: prereleases and anything else are not canaried. */
 export function isCanaryVersion(version: string): boolean {
@@ -99,21 +114,37 @@ export function canaryChanges(reference: ToolSignature[], current: ToolSignature
   return changes;
 }
 
+/** The runtime a lane ran with, from the eve facts `lane --json` prints; a lane without them (an older engine) ran `eve dev`. */
+export function laneRuntime(lane: unknown): CanaryRuntime {
+  return isRecord(lane) && isRecord(lane.eve) && lane.eve.runtime === "start" ? "start" : "dev";
+}
+
+/** The reference of `runtime`, else the `eve dev` one: a runtime without its own reference is compared with `eve dev`. */
+export function referenceFor(references: readonly CanaryReference[], runtime: CanaryRuntime): CanaryReference {
+  const found = references.find((reference) => reference.runtime === runtime) ?? references.find((reference) => reference.runtime === "dev");
+  if (found === undefined) throw new Error("the canary has no dev reference");
+  return found;
+}
+
 /**
- * The canary's result from what its lab shows: `failed` when the zoo did not get `version` or a lane has no result,
- * else `changed` or `unchanged` against the reference. `cells` counts the reference cells compared.
+ * The canary's result from what its lab shows: `failed` when the zoo did not get `version`, a lane has no result or
+ * the lanes ran with different runtimes, else `changed` or `unchanged` against the reference of their runtime (see
+ * `referenceFor`). `cells` counts the reference cells compared.
  */
 export function canaryVerdict(o: {
   version: string;
   installed: string | null;
   lanes: { tool: string; state: string; stdout?: string; error?: string }[];
-  reference: ToolSignature[];
+  references: readonly CanaryReference[];
 }): CanaryResult {
   const failed = (error: string): CanaryResult => ({ version: o.version, verdict: "failed", cells: 0, changes: [], error });
   const installed = o.installed?.trim() ?? "";
   if (installed !== o.version) return failed(`the lab installed eve ${installed === "" ? "(none)" : installed}, not ${o.version}`);
+  // Every reference names the same canary tools; the dev one decides which lanes to read.
+  const tools = referenceFor(o.references, "dev").tools.map((signature) => signature.tool);
   const current: ToolSignature[] = [];
-  for (const { tool } of o.reference) {
+  const runtimes = new Set<CanaryRuntime>();
+  for (const tool of tools) {
     const lane = o.lanes.find((candidate) => candidate.tool === tool);
     if (lane === undefined || lane.state === "running" || lane.state === "absent") return failed(`the ${tool} lane did not finish in 15 minutes`);
     if (lane.state !== "done") return failed(`the ${tool} lane failed: ${lane.error ?? lane.state}`);
@@ -132,10 +163,14 @@ export function canaryVerdict(o: {
       return failed(`${tool} was not rated (${typeof na.reason === "string" ? na.reason : "unknown"})${detail === "" ? "" : `: ${detail}`}`);
     }
     current.push(signature);
+    runtimes.add(laneRuntime(parsed));
   }
-  const changes = canaryChanges(o.reference, current);
-  const cells = o.reference.reduce((sum, tool) => sum + tool.cells.length, 0);
-  return { version: o.version, verdict: changes.length === 0 ? "unchanged" : "changed", cells, changes };
+  if (runtimes.size > 1) return failed(`the lanes ran with different runtimes: ${[...runtimes].sort().join(", ")}`);
+  const runtime: CanaryRuntime = runtimes.has("start") ? "start" : "dev";
+  const reference = referenceFor(o.references, runtime);
+  const changes = canaryChanges(reference.tools, current);
+  const cells = reference.tools.reduce((sum, tool) => sum + tool.cells.length, 0);
+  return { version: o.version, verdict: changes.length === 0 ? "unchanged" : "changed", cells, changes, runtime, base: { eve: reference.eve, runtime: reference.runtime } };
 }
 
 /**
@@ -175,17 +210,19 @@ export function canaryMarker(version: string): string {
 
 /** The result in words: one sentence, and for a change a table of what changed. */
 function resultLines(r: CanaryResult): string[] {
-  const head = `Canary result for eve ${r.version}:`;
+  const run = `eve ${r.version}${r.runtime === undefined ? "" : ` (eve ${r.runtime})`}`;
+  const base = r.base === undefined ? `eve ${CANARY_BASE}` : `eve ${r.base.eve} (eve ${r.base.runtime})`;
+  const head = `Canary result for ${run}:`;
   if (r.verdict === "failed") return [`${head} the lab could not rate it: ${sanitizeQuestion(r.error ?? "no error was recorded").replace(/\.+$/, "")}.`];
-  if (r.verdict === "unchanged") return [`${head} recovery unchanged vs eve ${CANARY_BASE} (${r.cells} cells, in lab).`];
+  if (r.verdict === "unchanged") return [`${head} recovery unchanged vs ${base} (${r.cells} cells, in lab).`];
   // A cell can change in several fields, and a tool's stars are not a cell: the headline counts distinct cells.
   const cells = new Set(r.changes.filter((c) => c.cellId !== null).map((c) => `${c.tool}\n${c.cellId}`)).size;
   return [
     cells === 0
-      ? `${head} the ratings changed vs eve ${CANARY_BASE} with no cell changed (${r.cells} cells, in lab):`
-      : `${head} recovery changed vs eve ${CANARY_BASE} in ${cells} of ${r.cells} cells (in lab):`,
+      ? `${head} the ratings changed vs ${base} with no cell changed (${r.cells} cells, in lab):`
+      : `${head} recovery changed vs ${base} in ${cells} of ${r.cells} cells (in lab):`,
     "",
-    `| Tool | Cell | Field | eve ${CANARY_BASE} | eve ${r.version} |`,
+    `| Tool | Cell | Field | ${base} | ${run} |`,
     "| --- | --- | --- | --- | --- |",
     ...r.changes.map((c) => `| \`${c.tool}\` | ${c.cellId ?? "(tool)"} | ${c.field} | ${c.before} | ${c.after} |`),
   ];
@@ -223,7 +260,22 @@ export function parseCanaryReply(text: string): CanaryResult | null {
   if (error !== undefined && typeof error !== "string") return null;
   const parsed = changes.map(changeOf);
   if (parsed.some((change) => change === null)) return null;
-  return { version: value.version, verdict, cells, changes: parsed as CanaryChange[], ...(error === undefined ? {} : { error }) };
+  const { runtime, base } = value;
+  if (runtime !== undefined && !isRuntime(runtime)) return null;
+  if (base !== undefined && !(isRecord(base) && typeof base.eve === "string" && isCanaryVersion(base.eve) && isRuntime(base.runtime))) return null;
+  return {
+    version: value.version,
+    verdict,
+    cells,
+    changes: parsed as CanaryChange[],
+    ...(error === undefined ? {} : { error }),
+    ...(runtime === undefined ? {} : { runtime }),
+    ...(base === undefined ? {} : { base: { eve: base.eve as string, runtime: base.runtime as CanaryRuntime } }),
+  };
+}
+
+function isRuntime(value: unknown): value is CanaryRuntime {
+  return value === "dev" || value === "start";
 }
 
 /** The public issue's comment for a version: its marker, the result, and what was crash-tested. */

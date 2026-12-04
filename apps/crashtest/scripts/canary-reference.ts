@@ -1,64 +1,123 @@
-// Writes the canary's reference, agent/lib/canary-reference.ts, from two runs of scripts/canary-docker.sh on eve 1.5.0.
-// The reference is written only when both runs read the same for every canary tool, and only with the stars the zoo's
-// e2e contract gives them; anything else is printed and the file is left as it was.
+// The canary's references, agent/lib/canary-reference.ts: one entry per eve runtime, each from two runs of
+// scripts/canary-docker.sh that read the same.
 //
-//   node scripts/canary-reference.ts <dirA> <dirB>
+//   node scripts/canary-reference.ts check <dir>...        compare each run with the reference of its runtime
+//   node scripts/canary-reference.ts write <dirA> <dirB>   write the entry of the runtime both runs used
 //
-// Exit codes: 1 the runs differ only in a cell's outcome, 2 they differ otherwise, 3 the stars are not the zoo's,
-// 4 a run is missing or unreadable.
+// check exits with the worst of its runs: 0 no change, 1 changes only in a cell's outcome, 2 other changes.
+// write leaves the file as it was and exits 1 when the runs differ only in a cell's outcome, 2 when they differ
+// otherwise (eve version and runtime included), 3 when the stars are not the zoo's e2e contract.
+// Both exit 4 on a run that is missing or unreadable, or whose lanes ran with different runtimes, and on bad usage.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANARY_BASE, CANARY_TOOLS, canaryChanges, toolSignature, type ToolSignature } from "../agent/lib/canary.ts";
+import { CANARY_REFERENCES } from "../agent/lib/canary-reference.ts";
+import {
+  CANARY_BASE,
+  CANARY_TOOLS,
+  canaryChanges,
+  laneRuntime,
+  referenceFor,
+  toolSignature,
+  type CanaryReference,
+  type CanaryRuntime,
+} from "../agent/lib/canary.ts";
 
-/** The zoo e2e's stars for the canary tools (packages/engine/test/e2e/zoo-stars.test.ts). */
-const ZOO_STARS: Record<string, number> = { naive: 1, approval_naive: 2 };
+/**
+ * The zoo e2e's stars for the canary tools in each runtime: packages/engine/test/e2e/zoo-stars.test.ts (eve dev) and
+ * eve17.test.ts (eve start). A tool without a value has no e2e contract in that runtime yet, and is not checked.
+ */
+const ZOO_STARS: Record<CanaryRuntime, Partial<Record<string, number>>> = {
+  dev: { naive: 1, approval_naive: 2 },
+  start: { naive: 3 },
+};
 
-function run(dir: string): ToolSignature[] {
-  const eve = readFileSync(join(dir, "eve-version"), "utf8").trim();
-  if (eve !== CANARY_BASE) {
-    console.error(`${dir}: the zoo installed eve ${eve}, not ${CANARY_BASE}`);
-    process.exit(4);
+const USAGE = "usage: node scripts/canary-reference.ts check <dir>... | write <dirA> <dirB>";
+
+function fail(message: string, code: number): never {
+  console.error(message);
+  process.exit(code);
+}
+
+/** One Docker run: the eve the zoo installed, the runtime every lane ran with, and each canary tool's signature. */
+function run(dir: string): CanaryReference {
+  let eve: string;
+  try {
+    eve = readFileSync(join(dir, "eve-version"), "utf8").trim();
+  } catch {
+    return fail(`${dir}: no eve-version`, 4);
   }
-  return CANARY_TOOLS.map((tool) => {
-    const signature = toolSignature(JSON.parse(readFileSync(join(dir, `${tool}.json`), "utf8")));
-    if (signature === null || signature.tool !== tool) {
-      console.error(`${dir}/${tool}.json is not a lane result of ${tool}`);
-      process.exit(4);
+  const runtimes = new Set<CanaryRuntime>();
+  const tools = CANARY_TOOLS.map((tool) => {
+    let lane: unknown;
+    try {
+      lane = JSON.parse(readFileSync(join(dir, `${tool}.json`), "utf8"));
+    } catch {
+      return fail(`${dir}/${tool}.json is missing or not JSON`, 4);
     }
+    const signature = toolSignature(lane);
+    if (signature === null || signature.tool !== tool) return fail(`${dir}/${tool}.json is not a lane result of ${tool}`, 4);
+    runtimes.add(laneRuntime(lane));
     return signature;
   });
+  if (runtimes.size > 1) fail(`${dir}: the lanes ran with different runtimes: ${[...runtimes].sort().join(", ")}`, 4);
+  return { eve, runtime: runtimes.has("start") ? "start" : "dev", tools };
 }
 
-const [dirA, dirB] = process.argv.slice(2);
-if (dirA === undefined || dirB === undefined) {
-  console.error("usage: node scripts/canary-reference.ts <dirA> <dirB>");
-  process.exit(4);
-}
-const a = run(dirA);
-const b = run(dirB);
-
-const changes = canaryChanges(a, b);
-if (changes.length > 0) {
-  for (const change of changes) console.error(JSON.stringify(change));
-  process.exit(changes.every((change) => change.field === "outcome") ? 1 : 2);
-}
-const wrong = a.filter((tool) => tool.stars !== ZOO_STARS[tool.tool]);
-if (wrong.length > 0) {
-  for (const tool of wrong) console.error(`${tool.tool}: ${tool.stars} stars, the zoo expects ${ZOO_STARS[tool.tool]}`);
-  process.exit(3);
+function label(entry: { eve: string; runtime: CanaryRuntime }): string {
+  return `eve ${entry.eve} (eve ${entry.runtime})`;
 }
 
-const file = new URL("../agent/lib/canary-reference.ts", import.meta.url);
-writeFileSync(
-  file,
-  [
-    "// Generated by scripts/canary-reference.ts from two Docker runs of the zoo on eve 1.5.0 (scripts/canary-docker.sh),",
-    "// which read the same. Do not edit by hand: run both again and regenerate it.",
-    'import type { CanaryReference } from "./canary.ts";',
-    "",
-    `export const CANARY_REFERENCE = ${JSON.stringify({ eve: CANARY_BASE, tools: a }, null, 2)} satisfies CanaryReference;`,
-    "",
-  ].join("\n"),
-);
-console.log(`wrote ${fileURLToPath(file)}: ${a.map((tool) => `${tool.tool} ${tool.stars}★, ${tool.cells.length} cells`).join("; ")}`);
+function check(dirs: string[]): number {
+  let worst = 0;
+  for (const dir of dirs) {
+    const current = run(dir);
+    const reference = referenceFor(CANARY_REFERENCES, current.runtime);
+    const changes = canaryChanges(reference.tools, current.tools);
+    console.log(`${dir}: ${label(current)} vs ${label(reference)}: ${changes.length} changes`);
+    for (const change of changes) console.log(`  ${JSON.stringify(change)}`);
+    const code = changes.length === 0 ? 0 : changes.every((change) => change.field === "outcome") ? 1 : 2;
+    worst = Math.max(worst, code);
+  }
+  return worst;
+}
+
+function write(dirA: string, dirB: string): number {
+  const a = run(dirA);
+  const b = run(dirB);
+  if (a.eve !== b.eve || a.runtime !== b.runtime) fail(`the runs differ: ${dirA} is ${label(a)}, ${dirB} is ${label(b)}`, 2);
+  if (a.runtime === "dev" && a.eve !== CANARY_BASE) fail(`${dirA}: an eve dev reference comes from eve ${CANARY_BASE}, not ${a.eve}`, 4);
+  const changes = canaryChanges(a.tools, b.tools);
+  if (changes.length > 0) {
+    for (const change of changes) console.error(JSON.stringify(change));
+    return changes.every((change) => change.field === "outcome") ? 1 : 2;
+  }
+  const expected = ZOO_STARS[a.runtime];
+  const wrong = a.tools.filter((tool) => expected[tool.tool] !== undefined && tool.stars !== expected[tool.tool]);
+  if (wrong.length > 0) {
+    for (const tool of wrong) console.error(`${tool.tool}: ${tool.stars} stars under eve ${a.runtime}, the zoo expects ${expected[tool.tool]}`);
+    return 3;
+  }
+
+  const order: CanaryRuntime[] = ["dev", "start"];
+  const references = [...CANARY_REFERENCES.filter((entry) => entry.runtime !== a.runtime), a].sort((x, y) => order.indexOf(x.runtime) - order.indexOf(y.runtime));
+  const file = new URL("../agent/lib/canary-reference.ts", import.meta.url);
+  writeFileSync(
+    file,
+    [
+      "// Generated by scripts/canary-reference.ts, one entry per runtime, each from two Docker runs of the zoo",
+      "// (scripts/canary-docker.sh) that read the same. Do not edit by hand: run them again and regenerate it.",
+      'import type { CanaryReference } from "./canary.ts";',
+      "",
+      `export const CANARY_REFERENCES = ${JSON.stringify(references, null, 2)} satisfies CanaryReference[];`,
+      "",
+    ].join("\n"),
+  );
+  console.log(`wrote ${fileURLToPath(file)}: ${label(a)}: ${a.tools.map((tool) => `${tool.tool} ${tool.stars}★, ${tool.cells.length} cells`).join("; ")}`);
+  return 0;
+}
+
+const [command, ...dirs] = process.argv.slice(2);
+if (command === "check" && dirs.length > 0) process.exit(check(dirs));
+if (command === "write" && dirs.length === 2) process.exit(write(dirs[0]!, dirs[1]!));
+fail(USAGE, 4);

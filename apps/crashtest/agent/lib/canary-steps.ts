@@ -69,7 +69,7 @@ export async function startCanaryLanes(version: string): Promise<{ ok: true; job
 /** What the lab says of the canary: the zoo's eve version and each lane's state and output, judged by canaryVerdict. */
 async function labResult(version: string): Promise<CanaryResult> {
   const { CANARY_TOOLS, canaryVerdict } = await import("./canary.ts");
-  const { CANARY_REFERENCE } = await import("./canary-reference.ts");
+  const { CANARY_REFERENCES } = await import("./canary-reference.ts");
   const { jobStatus } = await import("./lab.ts");
   const { errorLine } = await import("./audit.ts");
   const box = await canaryLab(version);
@@ -80,7 +80,7 @@ async function labResult(version: string): Promise<CanaryResult> {
     const error = status.state === "lost" ? "the lab stopped while it ran" : errorLine(status.stderrTail ?? "");
     lanes.push({ tool, state: status.state, stdout: status.stdout, error });
   }
-  return canaryVerdict({ version, installed: await box.readText(".ct/eve-version"), lanes, reference: CANARY_REFERENCE.tools });
+  return canaryVerdict({ version, installed: await box.readText(".ct/eve-version"), lanes, references: CANARY_REFERENCES });
 }
 
 /**

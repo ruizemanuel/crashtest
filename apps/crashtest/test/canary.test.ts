@@ -19,10 +19,13 @@ import {
   canaryVerdict,
   isCanaryOutput,
   isCanaryVersion,
+  laneRuntime,
   newCanaryVersions,
   parseCanaryReply,
+  referenceFor,
   releaseWatchPlan,
   toolSignature,
+  type CanaryReference,
   type CanaryResult,
   type ToolSignature,
 } from "../agent/lib/canary.ts";
@@ -191,9 +194,9 @@ test("canaryVerdict fails on a wrong eve version or a lane without a result, and
   const reference = [sig("naive", 1), sig("approval_naive", 2)];
   const done = (tool: string, stars: number, change: Record<string, Record<string, string>> = {}) => ({ tool, state: "done", stdout: JSON.stringify(laneResult(tool, stars, change)) });
   const lanes = [done("naive", 1), done("approval_naive", 2)];
-  const verdict = (installed: string | null, l: { tool: string; state: string; stdout?: string; error?: string }[]) => canaryVerdict({ version: "1.7.0", installed, lanes: l, reference });
+  const verdict = (installed: string | null, l: { tool: string; state: string; stdout?: string; error?: string }[]) => canaryVerdict({ version: "1.7.0", installed, lanes: l, references: [{ eve: "1.5.0", runtime: "dev", tools: reference }] });
 
-  assert.deepEqual(verdict("1.7.0", lanes), { version: "1.7.0", verdict: "unchanged", cells: 12, changes: [] });
+  assert.deepEqual(verdict("1.7.0", lanes), { version: "1.7.0", verdict: "unchanged", cells: 12, changes: [], runtime: "dev", base: { eve: "1.5.0", runtime: "dev" } });
   const changed = verdict("1.7.0", [done("naive", 1, { "post-settle": { recovery: "interrupted" } }), lanes[1]!]);
   assert.equal(changed.verdict, "changed");
   assert.equal(changed.cells, 12);
@@ -277,4 +280,59 @@ test("the changed headline counts the cells that changed, not the fields", () =>
   for (const text of [canaryReplyText(many), canaryComment(many)]) assert.match(text, /recovery changed vs eve 1\.5\.0 in 3 of 8 cells \(in lab\):/);
   const starsOnly: CanaryResult = { ...many, changes: [{ tool: "naive", cellId: null, field: "stars", before: "1", after: "2" }] };
   assert.match(canaryReplyText(starsOnly), /^Canary result for eve 1\.7\.0: the ratings changed vs eve 1\.5\.0 with no cell changed \(8 cells, in lab\):/);
+});
+
+const DEV_REF: CanaryReference = { eve: "1.5.0", runtime: "dev", tools: [sig("naive", 1), sig("approval_naive", 2)] };
+const START_REF: CanaryReference = { eve: "1.5.0", runtime: "start", tools: [sig("naive", 3), sig("approval_naive", 3)] };
+
+/** A finished canary lane whose `lane --json` carries the eve facts it ran on (none for an engine older than them). */
+function ranOn(runtime: "dev" | "start" | null, tool: string, stars: number) {
+  const lane = laneResult(tool, stars);
+  const eve = runtime === null ? {} : { eve: { version: "1.7.0", runtime, capabilities: { replayNever: false } } };
+  return { tool, state: "done", stdout: JSON.stringify({ ...lane, ...eve }) };
+}
+
+test("canaryVerdict compares a start run with the start reference when there is one, else with the dev one", () => {
+  const start = [ranOn("start", "naive", 3), ranOn("start", "approval_naive", 3)];
+  const devOnly = canaryVerdict({ version: "1.7.0", installed: "1.7.0", lanes: start, references: [DEV_REF] });
+  assert.equal(devOnly.runtime, "start");
+  assert.deepEqual(devOnly.base, { eve: "1.5.0", runtime: "dev" });
+  assert.equal(devOnly.verdict, "changed");
+  const both = canaryVerdict({ version: "1.7.0", installed: "1.7.0", lanes: start, references: [DEV_REF, START_REF] });
+  assert.deepEqual(both, { version: "1.7.0", verdict: "unchanged", cells: 12, changes: [], runtime: "start", base: { eve: "1.5.0", runtime: "start" } });
+  assert.equal(referenceFor([START_REF, DEV_REF], "dev"), DEV_REF);
+  assert.equal(referenceFor([DEV_REF], "start"), DEV_REF);
+  assert.throws(() => referenceFor([START_REF], "dev"), /no dev reference/);
+});
+
+test("canaryVerdict counts a lane without eve facts as eve dev, and fails lanes that ran with different runtimes", () => {
+  assert.equal(laneRuntime({ tool: "naive" }), "dev");
+  assert.equal(laneRuntime({ eve: { runtime: "start" } }), "start");
+  assert.equal(laneRuntime({ eve: { runtime: "other" } }), "dev");
+  const old = canaryVerdict({ version: "1.7.0", installed: "1.7.0", lanes: [ranOn(null, "naive", 1), ranOn(null, "approval_naive", 2)], references: [DEV_REF, START_REF] });
+  assert.equal(old.verdict, "unchanged");
+  assert.equal(old.runtime, "dev");
+  const mixed = canaryVerdict({ version: "1.7.0", installed: "1.7.0", lanes: [ranOn("dev", "naive", 1), ranOn("start", "approval_naive", 3)], references: [DEV_REF, START_REF] });
+  assert.equal(mixed.verdict, "failed");
+  assert.match(mixed.error ?? "", /the lanes ran with different runtimes: dev, start/);
+});
+
+test("the canary text names the runtime of the run and of the reference", () => {
+  const unchanged: CanaryResult = { ...UNCHANGED, cells: 8, runtime: "start", base: { eve: "1.5.0", runtime: "dev" } };
+  assert.ok(canaryReplyText(unchanged).startsWith("Canary result for eve 1.7.0 (eve start): recovery unchanged vs eve 1.5.0 (eve dev) (8 cells, in lab)."));
+  const changed: CanaryResult = { ...CHANGED, runtime: "start", base: { eve: "1.5.0", runtime: "start" } };
+  assert.ok(canaryReplyText(changed).includes("| Tool | Cell | Field | eve 1.5.0 (eve start) | eve 1.7.0 (eve start) |"));
+  assert.ok(canaryComment(changed).includes("recovery changed vs eve 1.5.0 (eve start) in 1 of 12 cells"));
+});
+
+test("parseCanaryReply reads runtime and base back, and still reads a reply written before them", () => {
+  const withRuntime: CanaryResult = { ...CHANGED, runtime: "start", base: { eve: "1.5.0", runtime: "start" } };
+  assert.deepEqual(parseCanaryReply(canaryReplyText(withRuntime)), withRuntime);
+  assert.deepEqual(parseCanaryReply(canaryReplyText(UNCHANGED)), UNCHANGED);
+  assert.ok(canaryReplyText(UNCHANGED).includes("vs eve 1.5.0 (12 cells"));
+  const bad = (extra: Record<string, unknown>) => parseCanaryReply(["```ct-canary", JSON.stringify({ ...UNCHANGED, ...extra }), "```"].join("\n"));
+  assert.equal(bad({ runtime: "prod" }), null);
+  assert.equal(bad({ base: { eve: "x", runtime: "dev" } }), null);
+  assert.equal(bad({ base: { eve: "1.5.0", runtime: "prod" } }), null);
+  assert.equal(bad({ base: "1.5.0" }), null);
 });
