@@ -467,8 +467,10 @@ that had started is marked abandoned, and the model is told that it may or may n
 step runs again as if new. Under `eve dev` the fast crash points come before eve stores the call's start, so the step
 runs again (with a stable id, the call keeps its id). Under `eve start` the start is already stored, so in the three
 early cells eve tells the model and the model calls again with a new id. A tool that `eve dev` rates 1 star can rate 3
-under `eve start`, as the zoo's `naive` does. The plan, `lane` and the report name the runtime next to the eve version
-(`eve 1.7.0 (eve start)`).
+under `eve start`, as the zoo's `naive` does. For a call that needed approval, eve sends the message as the call's own
+result rather than in a note; under `eve start` the scripted model calls again after it too, so the zoo's
+`approval_naive` rates 3 stars there (2 under `eve dev`, where the scripted model keeps calling again only after the
+note, as before). The plan, `lane` and the report name the runtime next to the eve version (`eve 1.7.0 (eve start)`).
 
 ## Star ratings
 

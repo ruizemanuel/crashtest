@@ -11,11 +11,11 @@ used the scripted mock model, so no tokens were spent):
 - **The runtime changes what a crash shows.** Under `eve start`, eve has already stored more of the interrupted
   attempt at each crash point, so it tells the model about the interrupted call instead of running the step again.
   On eve 1.5.0, 1.6.1 and 1.7.0 alike, the zoo's `naive` rates 3 stars under `eve start` (1 under `eve dev`) and
-  `approval_naive` 5 (2 under `eve dev`).
+  `approval_naive` 3 (2 under `eve dev`): every duplicate comes from the model calling again after eve's message.
 - **The canary keeps one reference per runtime.** The `eve start` reference comes from two identical eve 1.5.0 runs.
   eve 1.6.1 (twice) and eve 1.7.0 read the same as it.
-- **A lane under `eve start` costs about half the CPU of one under `eve dev`**: the build takes 3 to 5 s, and fewer
-  findings need confirmation runs.
+- **A lane under `eve start` costs about half the CPU of one under `eve dev`**: a built server starts faster than
+  `eve dev`, which compiles the app, and the build takes 3 to 5 s once per lab.
 
 ## What changed in eve 1.7.0
 
@@ -61,8 +61,9 @@ When eve resumes a step, it reads what the interrupted attempt stored (`dist/src
 `readInterruptedAttempt`):
 
 - a call whose result was stored gets that result back;
-- a call whose start was stored but not its result is marked abandoned, and the model gets a framework user message
-  saying that it "may or may not have taken effect" (`dist/src/harness/interrupted-attempt.js`);
+- a call whose start was stored but not its result is marked abandoned, and the model is told that it "may or may not
+  have taken effect" (`dist/src/harness/interrupted-attempt.js`): in a framework user message when the step runs
+  again, or, for a call that needed approval, as the call's own result;
 - anything else runs again as if new; with a stable id, the call keeps its id.
 
 M0 showed that under `eve dev` the call's start is stored only after the fast crash points: the 2 s hold of
@@ -71,16 +72,20 @@ stored at the crash points where `eve dev` has not stored them yet. So with the 
 
 | Cell | `naive` under `eve dev` | `naive` under `eve start` | `approval_naive` under `eve dev` | `approval_naive` under `eve start` |
 | --- | --- | --- | --- | --- |
-| `post-effect-fast-stable` | dup (stable), replayed | dup (retry), interrupted | dup (stable), replayed | clean, interrupted, abandoned |
-| `post-effect-fast-fresh` | dup (fresh), replayed | dup (retry), interrupted | dup (fresh), replayed | clean, interrupted, abandoned |
-| `post-effect-slow` | dup (retry), interrupted | dup (retry), interrupted | clean, interrupted, abandoned | clean, interrupted, abandoned |
-| `post-settle` | dup (retry), interrupted | clean, replayed | clean, interrupted, abandoned | clean, replayed, success |
-| Stars | 1 | 3 | 2 | 5 |
+| `post-effect-fast-stable` | dup (stable), replayed | dup (retry), interrupted | dup (stable), replayed | dup (retry), interrupted |
+| `post-effect-fast-fresh` | dup (fresh), replayed | dup (retry), interrupted | dup (fresh), replayed | dup (retry), interrupted |
+| `post-effect-slow` | dup (retry), interrupted | dup (retry), interrupted | clean, interrupted, abandoned | dup (retry), interrupted |
+| `post-settle` | dup (retry), interrupted | clean, replayed | clean, interrupted, abandoned | clean, replayed |
+| Stars | 1 | 3 | 2 | 3 |
 
 Under `eve start` the framework never ran an interrupted call again in these cells; every duplicate came from the
-model calling again after eve's message. `approval_naive` shows none because the scripted model does not issue an
-interrupted approved call again, as in the slow cell under `eve dev` ([M1 findings](m1-engine.md)). A real model
-might. The design's rule was to treat a difference in stars, kind or recovery as an engine bug until eve explains it.
+model calling again after eve's message. For `approval_naive` eve sends that message as the approved call's own
+result, not in a note. Under `eve start` the scripted model calls again once after it, as it does after the note. A
+first pass did not, and rated `approval_naive` 5 stars under `eve start`: an unprotected tool reported as needing no
+change. Under `eve dev` the scripted model keeps the behavior M1 measured, calling again only after the note, so the
+slow cell of `approval_naive` stays clean there ([M1 findings](m1-engine.md)) and no `eve dev` rating changes.
+
+The canary method's rule was to treat a difference in stars, kind or recovery as an engine bug until eve explains it.
 eve explains this one, and it is the same on three eve versions, so it is the runtime's semantics, not a regression
 of eve 1.7.0.
 
@@ -94,12 +99,15 @@ in the Docker gate (`scripts/canary-docker.sh`, the network cut as in a lab), an
 
 | eve | Runtime | `naive` | `approval_naive` | vs eve 1.5.0 (eve dev) | vs eve 1.5.0 (eve start) |
 | --- | --- | --- | --- | --- | --- |
-| 1.5.0, twice | start (forced) | 3★, 9 runs | 5★, 6 runs | 14 changes | the reference |
-| 1.6.1, twice | start (forced) | 3★, 9 runs | 5★, 6 runs | 14 changes | 0 changes |
-| 1.7.0 | start (default) | 3★, 9 runs | 5★, 6 runs | 14 changes | 0 changes |
+| 1.5.0, twice | start (forced) | 3★, 9 runs | 3★, 9 runs | 12 changes | the reference |
+| 1.6.1 | start (forced) | 3★, 9 runs | 3★, 9 runs | 12 changes | 0 changes |
+| 1.7.0 | start (default) | 3★, 9 runs | 3★, 9 runs | 12 changes | 0 changes |
 
-Every run read the same 14 changes against the `eve dev` reference: the stars of both tools and the cells in the
-table above. The canary's reference file now holds one entry per runtime, `eve dev` from eve 1.5.0 as before and
+Every run read the same 12 changes against the `eve dev` reference: the stars of both tools and the cells in the
+table above. The first pass (eve 1.5.0 and 1.6.1 twice each, eve 1.7.0 once) read the same `naive` and rated
+`approval_naive` 5 stars on all three versions; the scripted model's fix above is the only difference between the
+passes, and the reference was written again from two new eve 1.5.0 runs. The canary's reference file now holds one
+entry per runtime, `eve dev` from eve 1.5.0 as before and
 `eve start` from the two eve 1.5.0 runs, so the public text still says "vs eve 1.5.0" and names the runtime of both
 sides. A run is compared with the entry of its own runtime, read from the eve facts that `lane --json` now prints. A
 lane without them, from an older engine, counts as `eve dev`, and lanes of one canary that ran with different
@@ -117,14 +125,14 @@ work, as in [M4](m4-ops.md#measured-in-docker-node24-bookworm-4-cpus-sealed-like
 
 | Step | `eve dev`, eve 1.5.0 (M4) | `eve start`, eve 1.5.0 to 1.7.0 |
 | --- | --- | --- |
-| Setup | 11–12 s, 7.6–7.8 s CPU | 12.6–16.2 s, 8.7–12.3 s CPU |
-| `naive` | 10 runs, 1:49, 63 s CPU | 9 runs, 0:53–0:55, 28–31 s CPU, build 3.5–4.7 s |
-| `approval_naive` | 8 runs, 1:22–1:28, 48–52 s CPU | 6 runs, 0:40–0:43, 19–24 s CPU, build 3.3–4.3 s |
+| Setup | 11–12 s, 7.6–7.8 s CPU | 11.9–16.2 s, 7.8–12.3 s CPU |
+| `naive` | 10 runs, 1:49, 63 s CPU | 9 runs, 0:50–0:55, 25–31 s CPU, build 3.3–4.7 s |
+| `approval_naive` | 8 runs, 1:22–1:28, 48–52 s CPU | 9 runs, 1:06, 25–27 s CPU, build 3.2–3.4 s |
 
 Each canary lane builds its own lab, so the build is counted twice per canary. On Windows the build took 5.1 to 6.2 s
-for the zoo on eve 1.7.0, and the lanes took 57 to 60 s (`naive`), 48 s (`approval_naive`) and 33 to 35 s (`opkey_guard`). A
-lane under `eve start` is cheaper for two reasons: a built server starts faster than `eve dev`, which compiles the
-app, and the tools have fewer findings to confirm.
+for the zoo on eve 1.7.0, and the lanes took 57 to 60 s (`naive`), 67 s (`approval_naive`) and 33 to 35 s (`opkey_guard`). A
+lane under `eve start` is cheaper because a built server starts faster than `eve dev`, which compiles the app; both
+tools still confirm their findings (9 runs each).
 
 ## Limits
 
