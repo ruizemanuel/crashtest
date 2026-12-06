@@ -397,6 +397,20 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
+/** Why this Node.js cannot run crashtest (`version` as in `process.versions.node`), or null when it can. */
+export function unsupportedNode(version: string): string | null {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  return major > 24 || (major === 24 && minor >= 2) ? null : `needs Node.js 24.2 or later; this is v${version}`;
+}
+
+// Checked before `import.meta.main`, which Node.js added only in 22.18: on an older Node the CLI would otherwise do
+// nothing and exit 0, and a CI job with `--min-stars` would pass without a run.
+const nodeProblem = unsupportedNode(process.versions.node);
+if (nodeProblem !== null) {
+  process.stderr.write(`crashtest: ${nodeProblem}\n`);
+  process.exit(1);
+}
+
 if (import.meta.main) {
   // Ctrl-C, a CI cancel or `timeout` (SIGTERM), a closed terminal (SIGHUP): on POSIX every `eve dev` leads its own
   // process group, so it would outlive the CLI unless killed here. The exit code is the shell's 128 + signal number.

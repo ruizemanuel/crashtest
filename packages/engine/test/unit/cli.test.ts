@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { laneOutput, main, planText } from "../../src/cli.ts";
+import { laneOutput, main, planText, unsupportedNode } from "../../src/cli.ts";
 import { rateTool } from "../../src/rate.ts";
 import type { EveFacts, LaneResult } from "../../src/types.ts";
 import { captureStderr, captureStdout, type Capture } from "./capture.ts";
@@ -263,4 +263,12 @@ test("fix exits 1 when the report has no usable tool ratings", async (t) => {
   const err = stderr();
   assert.equal(await main(["fix", "--tool", "naive", "--app", missingApp(t), "--report", file]), 1);
   assert.match(err.text(), /^crashtest: .*report\.json has a tool rating crashtest cannot read: naive\n$/);
+});
+
+test("a Node.js older than 24.2 is refused, so an old CI runner fails instead of passing without a run", () => {
+  // Before 22.18, import.meta.main does not exist and the CLI would exit 0 having done nothing.
+  for (const version of ["18.20.8", "20.19.0", "22.17.1", "24.1.0"]) {
+    assert.equal(unsupportedNode(version), `needs Node.js 24.2 or later; this is v${version}`, version);
+  }
+  for (const version of ["24.2.0", "24.22.3", "26.0.0"]) assert.equal(unsupportedNode(version), null, version);
 });
