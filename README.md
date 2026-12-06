@@ -46,3 +46,8 @@ this snippet with the audited app's directory.
 The engine is tested on eve 1.5.0 and 1.7.0. From eve 1.7.0 on, the lab runs the app with `eve build` and `eve start`:
 since [eve PR #7010](https://github.com/vercel/eve/pull/7010), `eve dev` keeps sessions in memory and cannot resume one
 after a crash. Later versions are rated by the daily canary; the [eve 1.7 findings](docs/findings/m5-eve17.md) say how.
+
+## License
+
+[MIT](LICENSE). The idempotency helper that a fix copies into an app (`agent/lib/crashtest-idempotency.generated.ts`)
+is under MIT-0, as its first line says: the app may keep it, change it or ship it without attribution.

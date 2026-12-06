@@ -2,6 +2,7 @@
   "name": "eve-crashtest",
   "version": "0.1.0",
   "description": "Crash-test ratings for eve agents",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "crashtest": "dist/cli.js"
@@ -12,7 +13,8 @@
   "files": [
     "dist",
     "templates",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

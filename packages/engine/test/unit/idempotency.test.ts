@@ -347,6 +347,12 @@ test("every export of the helper is tagged @public", () => {
   }
 });
 
+test("the helper declares MIT-0 on its first line, so a fix adds no attribution duty to the app", () => {
+  const text = readFileSync(fileURLToPath(new URL("../../templates/idempotency.ts", import.meta.url)), "utf8");
+  assert.equal(text.split(/\r?\n/)[0], "// SPDX-License-Identifier: MIT-0");
+  assert.match(text, /without attribution/);
+});
+
 // ---------------------------------------------------------------- fileStore
 
 test("fileStore reads nothing for a missing record and refuses to create over an existing one", async (t) => {

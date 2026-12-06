@@ -606,3 +606,9 @@ The more specific fixture comes first: `*` crosses `/`, so `entries/*` also matc
   above the app (at a monorepo's root) is not found: the patch is not formatted, and no `Format:` line says so.
 - A report covers one eve version (the one installed in the app) and one platform and Node version, both recorded
   in `report.json`.
+
+## License
+
+[MIT](https://github.com/ruizemanuel/crashtest/blob/main/LICENSE). The idempotency helper that `fix` copies into an
+app (`agent/lib/crashtest-idempotency.generated.ts`) is under MIT-0, as its first line says: the app may keep it,
+change it or ship it without attribution.
