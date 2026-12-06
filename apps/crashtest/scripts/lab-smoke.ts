@@ -1,6 +1,7 @@
 // Live smoke of the lab on Vercel Sandbox: set up a lab for one repo and app, seal it, run `plan`, one lane and the
-// report, then stop it, get it again by name and check that it is still sealed. The lab is deleted at the end, also on
-// failure. It costs Sandbox CPU and no model tokens.
+// report, then stop it, get it again by name and check that it is still sealed. The lab is stopped at the end, also on
+// failure, and never deleted: a deleted sandbox drops out of the lab-time cap but still counts toward Vercel's quota.
+// It costs Sandbox CPU and no model tokens.
 //
 //   node --env-file=.env.local scripts/lab-smoke.ts --repository <owner/repo> --ref <sha> --app <dir> --tool <name> --engine-ref <sha>
 import { setTimeout as sleep } from "node:timers/promises";
@@ -118,9 +119,9 @@ try {
 } finally {
   try {
     const lab = await client.find(labName(auditId));
-    if (lab !== null) await lab.remove();
-    console.log(`lab deleted; total ${since(started)}`);
+    if (lab !== null) await lab.stop();
+    console.log(`lab stopped; total ${since(started)}`);
   } catch (err) {
-    console.log(`could not delete the lab ${labName(auditId)}: ${(err as Error).message}`);
+    console.log(`could not stop the lab ${labName(auditId)}: ${(err as Error).message}`);
   }
 }

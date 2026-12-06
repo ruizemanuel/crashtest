@@ -54,14 +54,16 @@ usage page of Vercel's dashboard, on 2026-12-03:
 - The unit is the same: on Nov 26 the two agree to the second (2 min 44 s against 2.74 minutes).
 - The gap is almost all Nov 30. The dashboard shows 24 min 12 s for that day, the listing 0.78 minutes: the earlier
   live labs were deleted by hand that day, and **a deleted sandbox leaves `Sandbox.list` but still counts toward the
-  quota**. Dec 1 to 3 show small remainders (up to 1.8 minutes a day) with no listed sandbox behind them, most likely
-  deleted sandboxes too.
+  quota**. Dec 1 to 3 show small remainders (up to 1.8 minutes a day) with no listed sandbox behind them: the
+  post-deploy smoke script (`apps/crashtest/scripts/lab-smoke.ts`) deleted its lab at the end of each run (71.2 s of
+  CPU recorded on Dec 2, 102.0 s on Dec 3).
 
 So the budget variables keep their values. The cap sees less than the quota (that day, 70 of 300 real minutes
 against 37.68 of 240 in the cap's sum); the 60 minutes the project budget leaves unused cover the difference, and
-Nov 30's 24 minutes leave the 30-day window at the end of December. Crashtest never deletes a lab (the lab interface
-has a `remove()`, and nothing calls it), and it must not: a deleted lab drops out of the cap's sum but not out of the
-quota.
+Nov 30's 24 minutes leave the 30-day window at the end of December. A deleted lab drops out of the cap's sum but not
+out of the quota, so labs are never deleted: the agent never did, and since M5 the smoke script stops its lab instead
+of deleting it. The lab interface still has a `remove()`; nothing calls it, and a test of the agent fails if its code
+or its scripts delete a lab.
 
 ## The cap
 
@@ -231,7 +233,8 @@ The canary sessions and the refusal cost about US$0.004 of AI Gateway spend.
 ## Open
 
 - **The dashboard's Active CPU.** Resolved: the dashboard counts in the same unit as `totalActiveCpuDurationMs`, and
-  the only gap is sandboxes deleted by hand, which still count toward the quota
+  the only gap is deleted sandboxes (by hand on Nov 30, by the smoke script until M5), which still count toward the
+  quota
   ([Checked against the dashboard](#checked-against-the-dashboard)). The budget variables keep their values.
 - **eve 1.7 in a sealed lab.** Resolved in M5: from eve 1.7.0 on, the lab builds the app with `eve build` and serves
   it with `eve start`, which needs no `just-bash` and resumes a session after a crash
