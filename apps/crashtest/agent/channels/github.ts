@@ -17,11 +17,13 @@ import {
   isQuestionOutput,
   isReportOutput,
   mentions,
+  parseRequest,
   questionComment,
   questionMarker,
   reportComment,
   reportCoverage,
   reportMarker,
+  requestAttributes,
   threadAttributes,
   threadState,
 } from "../lib/github.ts";
@@ -134,9 +136,11 @@ export default githubChannel({
     if (!gateDecision({ ...rules, permission: "write" }).start) return null;
     const decision = gateDecision({ ...rules, permission: await permissionOf(ctx, author.login) });
     if (!decision.start) return null;
-    // The thread's last audit and open questions, from the bot's own markers, reach the tools as auth attributes.
+    // The thread's last audit and open questions, from the bot's own markers, reach the tools as auth attributes,
+    // and so does the comment's request, parsed here so the tools use the names it gives, not the model's.
     const auth = defaultGitHubAuth(ctx);
-    return { auth: { ...auth, attributes: { ...auth.attributes, ...threadAttributes(threadState(await bodiesOf(ctx))) } } };
+    const attributes = { ...auth.attributes, ...threadAttributes(threadState(await bodiesOf(ctx))), ...requestAttributes(parseRequest(comment.body, BOT_NAME)) };
+    return { auth: { ...auth, attributes } };
   },
   events: {
     // eve has no built-in handler for call.settled, so this replaces nothing. The event carries no tool name:

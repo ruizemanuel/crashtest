@@ -1,6 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
+import { resolveTools } from "../lib/github.ts";
 import { beginAudit, finishPlan, jobState, startPlanJob, stopLab } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
@@ -13,16 +14,18 @@ export default defineWorkflowTool({
     repository: z.string().optional().describe("owner/repo. On GitHub leave it out: the thread's repository is audited."),
     ref: z.string().optional().describe("A branch, tag or commit to audit, outside GitHub only. Default: the default branch."),
     appDir: z.string().optional().describe('The eve app directory inside the repository, such as "examples/acme-support". Default: "."'),
-    tools: z.array(z.string()).optional().describe("Only these tools (at most 8; a public audit, at most 4). Default: every tool the plan finds."),
+    tools: z.array(z.string()).optional().describe("Only these tools (at most 8; a public audit, at most 4). Default: every tool the plan finds. On GitHub the tools named in the comment are used."),
   }),
   async execute(input, ctx) {
     "use workflow";
+    // On GitHub the comment's own tool names win over the model's (onComment parses them into the auth).
+    const tools = resolveTools("audit", input.tools, ctx.session.auth.current?.attributes ?? {});
     const begun = await beginAudit({
       sessionId: ctx.session.id,
       turnId: ctx.session.turn.id,
       attributes: ctx.session.auth.current?.attributes ?? {},
       input: { repository: input.repository, ref: input.ref, appDir: input.appDir },
-      requestedTools: input.tools?.length ?? 0,
+      requestedTools: tools?.length ?? 0,
     });
     if (!begun.ok) return { error: begun.error };
     const { auditId, maxTools } = begun;
@@ -53,7 +56,7 @@ export default defineWorkflowTool({
     if (plan.state !== "done") return fail("crashtest plan did not finish in 10 minutes");
 
     const current = ctx.session.auth.current;
-    const result = await finishPlan(auditId, input.tools, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} }, maxTools);
+    const result = await finishPlan(auditId, tools, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} }, maxTools);
     if (!result.ok) return fail(result.error);
     const { ok: _ok, ...output } = result;
     return output;

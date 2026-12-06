@@ -64,6 +64,53 @@ export function threadAttributes(state: ThreadState): { crashtest_audit_id: stri
   return { crashtest_audit_id: state.lastAuditId ?? "", crashtest_pending: state.pending.map((q) => `${q.auditId}:${q.tool}`).join(",") };
 }
 
+export type ParsedRequest = { request: "audit" | "fix" | ""; tools: string[] };
+
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+/** Words people put between tool names ("a and b", "fix it, please") that never name a tool. */
+const FILLER_WORDS = new Set(["all", "also", "and", "it", "please", "the", "them", "these", "this", "those", "too", "tool", "tools"]);
+const NO_REQUEST: ParsedRequest = { request: "", tools: [] };
+
+/**
+ * The request a comment makes, read in code so the model cannot drop it: on the first line that mentions the bot and
+ * is not a quote, the word after the mention is the request (`audit` or `fix`). For `audit`, a next word that is `.`
+ * or has a `/` is the app directory. The other words are tool names, without backticks or trailing punctuation;
+ * anything else is dropped. Any other line shape is no request, and the model reads the comment as before.
+ */
+export function parseRequest(body: string, botName: string): ParsedRequest {
+  const mention = new RegExp(`@${escapeRegExp(botName.trim())}(?=$|[^A-Za-z0-9_-])`, "iu");
+  for (const line of body.split(/\r?\n/)) {
+    if (line.trimStart().startsWith(">")) continue;
+    const match = mention.exec(line);
+    if (match === null) continue;
+    const words = line.slice(match.index + match[0].length).trim().split(/\s+/).filter((word) => word !== "");
+    const request = words[0]?.toLowerCase();
+    if (request !== "audit" && request !== "fix") return NO_REQUEST;
+    let rest = words.slice(1).map((word) => word.replaceAll("`", ""));
+    if (request === "audit" && rest[0] !== undefined && (rest[0] === "." || rest[0].includes("/"))) rest = rest.slice(1);
+    const tools = rest
+      .map((word) => word.replace(/[,.;:!?]+$/u, ""))
+      .filter((word) => TOOL_NAME.test(word) && !FILLER_WORDS.has(word.toLowerCase()));
+    return { request, tools };
+  }
+  return NO_REQUEST;
+}
+
+/** The parsed request as the auth attributes onComment adds to a turn (attributes are strings). */
+export function requestAttributes(parsed: ParsedRequest): { crashtest_request: string; crashtest_tools: string } {
+  return { crashtest_request: parsed.request, crashtest_tools: parsed.tools.join(",") };
+}
+
+/**
+ * The tools an `audit` or `fix` covers: on a GitHub turn whose comment made that request, the names it gave
+ * (`undefined` when it gave none: every tool, or fix's default), whatever the model passed; otherwise the model's input.
+ */
+export function resolveTools(kind: "audit" | "fix", input: string[] | undefined, attributes: Record<string, unknown>): string[] | undefined {
+  if (attributes.crashtest_request !== kind) return input;
+  const names = typeof attributes.crashtest_tools === "string" ? attributes.crashtest_tools.split(",").filter((name) => name !== "") : [];
+  return names.length > 0 ? names : undefined;
+}
+
 export type ReportCoverage = { planned: number; total: number; text: string };
 
 /**
@@ -119,7 +166,6 @@ export function isReportOutput(output: unknown): output is { auditId: string; ma
 }
 
 const AUDIT_ID = /^a[0-9a-f]{12}$/;
-const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const QUESTION_MAX = 500;
 
 /**

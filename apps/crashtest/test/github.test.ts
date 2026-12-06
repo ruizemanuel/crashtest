@@ -11,11 +11,14 @@ import {
   isQuestionOutput,
   isReportOutput,
   mentions,
+  parseRequest,
   questionComment,
   questionMarker,
   reportComment,
   reportCoverage,
   reportMarker,
+  requestAttributes,
+  resolveTools,
   threadAttributes,
   threadState,
 } from "../agent/lib/github.ts";
@@ -176,4 +179,39 @@ test("question and answer outputs are recognized by shape", () => {
   assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x", skipped: false }), true);
   assert.equal(isAnswerOutput({ kind: "crashtest-answer", auditId: AUDIT_B, tool: "x y", skipped: false }), false);
   assert.equal(isAnswerOutput({ error: "x" }), false);
+});
+
+test("parseRequest reads the request and the tool names from the mention's line", () => {
+  assert.deepEqual(parseRequest("@eve-crashtest audit . create_task update_task", "eve-crashtest"), { request: "audit", tools: ["create_task", "update_task"] });
+  assert.deepEqual(parseRequest("@eve-crashtest audit examples/acme-support", "eve-crashtest"), { request: "audit", tools: [] });
+  assert.deepEqual(parseRequest("@eve-crashtest audit create_task", "eve-crashtest"), { request: "audit", tools: ["create_task"] });
+  assert.deepEqual(parseRequest("@eve-crashtest audit . `a`, `b`", "eve-crashtest"), { request: "audit", tools: ["a", "b"] });
+  assert.deepEqual(parseRequest("Thanks!\n@Eve-Crashtest FIX send_email", "eve-crashtest"), { request: "fix", tools: ["send_email"] });
+  assert.deepEqual(parseRequest("Thanks!\r\n@eve-crashtest fix send_email\r\n", "eve-crashtest"), { request: "fix", tools: ["send_email"] });
+  assert.deepEqual(parseRequest("@eve-crashtest audit . a $(rm)", "eve-crashtest"), { request: "audit", tools: ["a"] });
+});
+
+test("parseRequest finds no request when the mention's line does not start one", () => {
+  for (const body of ["@eve-crashtest thanks!", "> @eve-crashtest audit . a", "@eve-crashtest\naudit . a", "@eve-crashtest please audit . a", "no mention here"]) {
+    assert.deepEqual(parseRequest(body, "eve-crashtest"), { request: "", tools: [] }, body);
+  }
+});
+
+test("parseRequest drops trailing punctuation and filler words from the tool names", () => {
+  assert.deepEqual(parseRequest("@eve-crashtest audit . create_task and update_task.", "eve-crashtest"), { request: "audit", tools: ["create_task", "update_task"] });
+  assert.deepEqual(parseRequest("@eve-crashtest fix it, please", "eve-crashtest"), { request: "fix", tools: [] });
+  assert.deepEqual(parseRequest("@eve-crashtest audit . all tools", "eve-crashtest"), { request: "audit", tools: [] });
+});
+
+test("requestAttributes flattens the request", () => {
+  assert.deepEqual(requestAttributes({ request: "audit", tools: ["a", "b"] }), { crashtest_request: "audit", crashtest_tools: "a,b" });
+  assert.deepEqual(requestAttributes({ request: "", tools: [] }), { crashtest_request: "", crashtest_tools: "" });
+});
+
+test("resolveTools prefers the comment's names on GitHub and the model's input elsewhere", () => {
+  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "a,b" }), ["a", "b"]);
+  assert.equal(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "" }), undefined);
+  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "fix", crashtest_tools: "a" }), ["x"]);
+  assert.equal(resolveTools("fix", undefined, {}), undefined);
+  assert.deepEqual(resolveTools("fix", ["y"], { crashtest_request: "fix", crashtest_tools: "send_email" }), ["send_email"]);
 });

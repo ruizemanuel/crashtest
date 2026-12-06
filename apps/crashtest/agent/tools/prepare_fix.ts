@@ -1,6 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
+import { resolveTools } from "../lib/github.ts";
 import { collectFix, fixTargets, jobState, startFixJob, stopLab } from "../lib/lab-steps.ts";
 
 const IDENTITY = z.object({
@@ -15,7 +16,7 @@ export default defineWorkflowTool({
     "minutes. Opens no pull request.",
   inputSchema: z.object({
     auditId: z.string().optional().describe("The auditId of the audit whose report rated these tools. Default: this thread's last audit."),
-    tools: z.array(z.string()).optional().describe("1 to 3 tools from the report's belowFour list. Default: the report's tools below 4 stars, at most 3."),
+    tools: z.array(z.string()).optional().describe("1 to 3 tools from the report's belowFour list. Default: the report's tools below 4 stars, at most 3. On GitHub the tools named in the comment are used."),
   }),
   async execute(input, ctx) {
     "use workflow";
@@ -27,7 +28,8 @@ export default defineWorkflowTool({
       await stopLab(auditId);
       return { error };
     };
-    const targets = await fixTargets(auditId, input.tools);
+    // On GitHub the comment's own tool names win over the model's (onComment parses them into the auth).
+    const targets = await fixTargets(auditId, resolveTools("fix", input.tools, ctx.session.auth.current?.attributes ?? {}));
     if (!targets.ok) return fail(targets.error);
 
     // The fixer chooses only the identities the repository's config does not declare; the engine reads the others.
