@@ -293,6 +293,36 @@ test("n and e come from the worst evidence", () => {
   assert.match(rating.summary, /\(4 effects, expected 1\)/);
 });
 
+// --- a repeat that changed an identity field -------------------------------------------------------------------
+
+/** A duplicate verdict whose repeated request changed `diffFields`. */
+function dupChanged(dupClass: "stable" | "fresh" | "retry", cellId: CellVerdict["cellId"], diffFields: string[]): CellVerdict {
+  return verdict({ cellId, kind: "dup", dupClass, stateChanges: 2, evidence: [{ endpoint: REFUNDS, count: 2, expected: 1, diffFields }] });
+}
+
+const SERVICE = "Deduplicate in the service (an idempotency key or a client-chosen ID that it honors), or key on fields the model keeps when it re-issues the call.";
+
+test("a fresh or retry duplicate that changed an identity field says a key on it cannot match", () => {
+  const rating = rate([verdict(), dupChanged("retry", "post-effect-slow", ["title", "notes"]), verdict({ cellId: "post-settle" })], { identity: ["title"] });
+  assert.equal(rating.stars, 3);
+  assert.equal(rating.summary, "Ran twice when the model retried a call eve reported as interrupted (2 effects, expected 1).");
+  assert.equal(rating.recommendation, `The repeated call changed \`title\`, an identity field, so a key built from it cannot match the first call. ${SERVICE}${LOOKUP}`);
+  const fresh = rate([verdict(), dupChanged("fresh", "post-effect-fast-fresh", ["title"])], { identity: ["title"] });
+  assert.equal(fresh.recommendation, `The repeated call changed \`title\`, an identity field, so a key built from it cannot match the first call. ${SERVICE}${LOOKUP}`);
+});
+
+test("two changed identity fields are named in identity order", () => {
+  const rating = rate([verdict(), dupChanged("fresh", "post-effect-fast-fresh", ["amount", "memo", "orderId"])]);
+  assert.equal(rating.recommendation, `The repeated call changed \`orderId\` and \`amount\`, identity fields, so a key built from them cannot match the first call. ${SERVICE}${LOOKUP}`);
+});
+
+test("a changed field outside the identity, or a stable-id duplicate, keeps the usual recommendation", () => {
+  const outside = rate([verdict(), dupChanged("fresh", "post-effect-fast-fresh", ["memo"])]);
+  assert.equal(outside.recommendation, `Protect \`execute\` with a key built from identity fields (\`orderId\`, \`amount\`), not \`ctx.callId\`: the call id changes when the model re-issues the call after a crash.${LOOKUP}`);
+  const stable = rate([dupChanged("stable", "post-effect-fast-stable", ["title"])], { identity: ["title"] });
+  assert.equal(stable.recommendation, `Send an idempotency key built from business identity fields (\`title\`), not \`ctx.callId\`.${LOOKUP}`);
+});
+
 // --- recommendation by host -----------------------------------------------------------------------------------
 
 test("a stable duplicate on a host without idempotency keys gets the operation-ledger recommendation", () => {

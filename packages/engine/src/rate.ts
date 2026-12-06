@@ -85,10 +85,29 @@ function duplicateCopy(dups: CellVerdict[], identity: string[]): { summary: stri
     cell.dupClass === "retry"
       ? `Ran twice when the model retried a call eve reported as interrupted ${counts}.`
       : `Ran twice when the replayed call got a new id and rewritten text ${counts}.`;
+  // When the model re-issued the call with a different value in an identity field, a key built from the identity
+  // cannot match the first call, so asking for one would repeat what may already be in place.
+  const changed = changedIdentity(dups, identity);
+  if (changed.length > 0) {
+    const named = changed.length === 1 ? `${changed[0]}, an identity field, so a key built from it` : `${andList(changed)}, identity fields, so a key built from them`;
+    const recommendation = `The repeated call changed ${named} cannot match the first call. Deduplicate in the service (an idempotency key or a client-chosen ID that it honors), or key on fields the model keeps when it re-issues the call.`;
+    return { summary, recommendation, host };
+  }
   // Under eve start a tool with no protection at all lands here too (eve tells the model instead of replaying), so
   // the text does not assume a protection exists.
   const recommendation = `Protect \`execute\` with a key built from identity fields${inParens}, not \`ctx.callId\`: the call id changes when the model re-issues the call after a crash.`;
   return { summary, recommendation, host };
+}
+
+/** The identity fields, in identity order and as code spans, that differed between repeats of a duplicated effect. */
+function changedIdentity(dups: CellVerdict[], identity: string[]): string[] {
+  const differing = new Set(dups.flatMap((cell) => cell.evidence.filter((e) => e.count > e.expected).flatMap((e) => e.diffFields)));
+  return identity.filter((field) => differing.has(field)).map((field) => `\`${field}\``);
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function andList(items: string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 function notEvaluable(o: RateInput, na: { reason: NaReason; detail: string }): ToolRating {
