@@ -18,6 +18,7 @@ import {
   reportCoverage,
   reportMarker,
   requestAttributes,
+  requestedToolCount,
   resolveTools,
   threadAttributes,
   threadState,
@@ -208,10 +209,34 @@ test("requestAttributes flattens the request", () => {
   assert.deepEqual(requestAttributes({ request: "", tools: [] }), { crashtest_request: "", crashtest_tools: "" });
 });
 
-test("resolveTools prefers the comment's names on GitHub and the model's input elsewhere", () => {
-  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "a,b" }), ["a", "b"]);
-  assert.equal(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "" }), undefined);
-  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "fix", crashtest_tools: "a" }), ["x"]);
-  assert.equal(resolveTools("fix", undefined, {}), undefined);
-  assert.deepEqual(resolveTools("fix", ["y"], { crashtest_request: "fix", crashtest_tools: "send_email" }), ["send_email"]);
+test("resolveTools prefers the comment's names on GitHub when every one is known, and the model's input otherwise", () => {
+  const known = ["a", "b", "send_email"];
+  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "a,b" }, known), ["a", "b"]);
+  assert.equal(resolveTools("audit", ["x"], { crashtest_request: "audit", crashtest_tools: "" }, known), undefined);
+  assert.deepEqual(resolveTools("audit", ["x"], { crashtest_request: "fix", crashtest_tools: "a" }, known), ["x"]);
+  assert.equal(resolveTools("fix", undefined, {}, known), undefined);
+  assert.deepEqual(resolveTools("fix", ["y"], { crashtest_request: "fix", crashtest_tools: "send_email" }, known), ["send_email"]);
+  // A name that is not a tool means the comment was not a plain list ("audit this repo", "audit myagent"): the model decides.
+  assert.deepEqual(resolveTools("audit", ["a"], { crashtest_request: "audit", crashtest_tools: "a,repo" }, known), ["a"]);
+  assert.equal(resolveTools("audit", undefined, { crashtest_request: "audit", crashtest_tools: "myagent" }, known), undefined);
+});
+
+test("requestedToolCount is the fewest tools the request can cover before the plan says which list wins", () => {
+  assert.equal(requestedToolCount("audit", ["x", "y"], {}), 2);
+  assert.equal(requestedToolCount("audit", undefined, { crashtest_request: "audit", crashtest_tools: "a,b,c,d,e" }), 0);
+  assert.equal(requestedToolCount("audit", ["a", "b"], { crashtest_request: "audit", crashtest_tools: "a,b,c,d,e" }), 2);
+  assert.equal(requestedToolCount("audit", ["a", "b", "c"], { crashtest_request: "audit", crashtest_tools: "a" }), 1);
+  assert.equal(requestedToolCount("audit", ["a", "b", "c"], { crashtest_request: "audit", crashtest_tools: "" }), 0);
+  assert.equal(requestedToolCount("audit", ["a"], { crashtest_request: "fix", crashtest_tools: "b,c" }), 1);
+});
+
+test("parseRequest unwraps names written as Markdown or quoted", () => {
+  for (const body of ["@eve-crashtest audit . **create_task**", '@eve-crashtest audit . "create_task"', "@eve-crashtest audit . (create_task)", "@eve-crashtest audit . *create_task*!"]) {
+    assert.deepEqual(parseRequest(body, "eve-crashtest"), { request: "audit", tools: ["create_task"] }, body);
+  }
+});
+
+test("parseRequest leaves the request to the model when words follow it but none is a tool name", () => {
+  assert.deepEqual(parseRequest("@eve-crashtest audit . café", "eve-crashtest"), { request: "", tools: [] });
+  assert.deepEqual(parseRequest("@eve-crashtest fix → ¿sí?", "eve-crashtest"), { request: "", tools: [] });
 });

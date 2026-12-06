@@ -74,8 +74,9 @@ const NO_REQUEST: ParsedRequest = { request: "", tools: [] };
 /**
  * The request a comment makes, read in code so the model cannot drop it: on the first line that mentions the bot and
  * is not a quote, the word after the mention is the request (`audit` or `fix`). For `audit`, a next word that is `.`
- * or has a `/` is the app directory. The other words are tool names, without backticks or trailing punctuation;
- * anything else is dropped. Any other line shape is no request, and the model reads the comment as before.
+ * or has a `/` is the app directory. The other words are tool names, without backticks, Markdown emphasis, quotes,
+ * brackets or trailing punctuation; filler words and anything else are dropped. Any other line shape, or words after
+ * the request of which none is a name, is no request, and the model reads the comment as before.
  */
 export function parseRequest(body: string, botName: string): ParsedRequest {
   const mention = new RegExp(`@${escapeRegExp(botName.trim())}(?=$|[^A-Za-z0-9_-])`, "iu");
@@ -88,10 +89,9 @@ export function parseRequest(body: string, botName: string): ParsedRequest {
     if (request !== "audit" && request !== "fix") return NO_REQUEST;
     let rest = words.slice(1).map((word) => word.replaceAll("`", ""));
     if (request === "audit" && rest[0] !== undefined && (rest[0] === "." || rest[0].includes("/"))) rest = rest.slice(1);
-    const tools = rest
-      .map((word) => word.replace(/[,.;:!?]+$/u, ""))
-      .filter((word) => TOOL_NAME.test(word) && !FILLER_WORDS.has(word.toLowerCase()));
-    return { request, tools };
+    const cleaned = rest.map((word) => word.replace(/^[*"'([{<]+/u, "").replace(/[*"')\]}>,.;:!?]+$/u, "")).filter((word) => !FILLER_WORDS.has(word.toLowerCase()));
+    const tools = cleaned.filter((word) => TOOL_NAME.test(word));
+    return tools.length === 0 && cleaned.length > 0 ? NO_REQUEST : { request, tools };
   }
   return NO_REQUEST;
 }
@@ -101,14 +101,33 @@ export function requestAttributes(parsed: ParsedRequest): { crashtest_request: s
   return { crashtest_request: parsed.request, crashtest_tools: parsed.tools.join(",") };
 }
 
+/** The tool names of a GitHub comment that made this request, or null when the turn's comment made another one. */
+function commentTools(kind: "audit" | "fix", attributes: Record<string, unknown>): string[] | null {
+  if (attributes.crashtest_request !== kind) return null;
+  return typeof attributes.crashtest_tools === "string" ? attributes.crashtest_tools.split(",").filter((name) => name !== "") : [];
+}
+
 /**
- * The tools an `audit` or `fix` covers: on a GitHub turn whose comment made that request, the names it gave
- * (`undefined` when it gave none: every tool, or fix's default), whatever the model passed; otherwise the model's input.
+ * The tools an `audit` or `fix` covers: on a GitHub turn whose comment made that request, the names it gave when each
+ * one is in `known` (the plan's tools, or the report's), whatever the model passed, and `undefined` when it gave none
+ * (every tool, or fix's default). A name that is not a known tool means the comment was not a plain list ("audit this
+ * repo"), so the model's input is used, as it is off GitHub.
  */
-export function resolveTools(kind: "audit" | "fix", input: string[] | undefined, attributes: Record<string, unknown>): string[] | undefined {
-  if (attributes.crashtest_request !== kind) return input;
-  const names = typeof attributes.crashtest_tools === "string" ? attributes.crashtest_tools.split(",").filter((name) => name !== "") : [];
-  return names.length > 0 ? names : undefined;
+export function resolveTools(kind: "audit" | "fix", input: string[] | undefined, attributes: Record<string, unknown>, known: string[]): string[] | undefined {
+  const names = commentTools(kind, attributes);
+  if (names === null) return input;
+  if (names.length === 0) return undefined;
+  return names.every((name) => known.includes(name)) ? names : input;
+}
+
+/**
+ * The tool count a public audit's cap checks before the plan exists: the fewest tools the request can cover, since
+ * resolveTools picks between the comment's names and the model's input only once the plan is known.
+ */
+export function requestedToolCount(kind: "audit" | "fix", input: string[] | undefined, attributes: Record<string, unknown>): number {
+  const names = commentTools(kind, attributes);
+  const fromModel = input?.length ?? 0;
+  return names === null ? fromModel : Math.min(names.length, fromModel);
 }
 
 export type ReportCoverage = { planned: number; total: number; text: string };

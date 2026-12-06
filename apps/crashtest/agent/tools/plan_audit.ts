@@ -1,7 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
 import { sleep } from "eve/workflow";
 import { z } from "zod";
-import { resolveTools } from "../lib/github.ts";
+import { requestedToolCount } from "../lib/github.ts";
 import { beginAudit, finishPlan, jobState, startPlanJob, stopLab } from "../lib/lab-steps.ts";
 
 export default defineWorkflowTool({
@@ -18,14 +18,14 @@ export default defineWorkflowTool({
   }),
   async execute(input, ctx) {
     "use workflow";
-    // On GitHub the comment's own tool names win over the model's (onComment parses them into the auth).
-    const tools = resolveTools("audit", input.tools, ctx.session.auth.current?.attributes ?? {});
+    // On GitHub the comment's own tool names win over the model's when each is a planned tool (onComment parses them
+    // into the auth, finishPlan resolves them); the cap counts the fewest tools either list can cover.
     const begun = await beginAudit({
       sessionId: ctx.session.id,
       turnId: ctx.session.turn.id,
       attributes: ctx.session.auth.current?.attributes ?? {},
       input: { repository: input.repository, ref: input.ref, appDir: input.appDir },
-      requestedTools: tools?.length ?? 0,
+      requestedTools: requestedToolCount("audit", input.tools, ctx.session.auth.current?.attributes ?? {}),
     });
     if (!begun.ok) return { error: begun.error };
     const { auditId, maxTools } = begun;
@@ -56,7 +56,7 @@ export default defineWorkflowTool({
     if (plan.state !== "done") return fail("crashtest plan did not finish in 10 minutes");
 
     const current = ctx.session.auth.current;
-    const result = await finishPlan(auditId, tools, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} }, maxTools);
+    const result = await finishPlan(auditId, input.tools, { authenticator: current?.authenticator, attributes: current?.attributes ?? {} }, maxTools);
     if (!result.ok) return fail(result.error);
     const { ok: _ok, ...output } = result;
     return output;
