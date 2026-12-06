@@ -5,7 +5,8 @@ Summary (2026-12-03; branch `m4-ops`; eve 1.5.0, `@eve/board` 0.2.0, `@vercel/bo
 
 - **Lab time is counted in Sandbox Active CPU, in two budgets.** Each lab's cumulative active CPU over a rolling 30
   days: 120 minutes for public audits and 240 for the whole project (audits of every owner and the canary), out of the
-  Hobby plan's 300. On 2026-12-03 the project had used 29.85 minutes in 30 days.
+  Hobby plan's 300. On 2026-12-03 the project had used 29.85 minutes in 30 days. Vercel's dashboard counts the same
+  unit, plus sandboxes that were deleted, so labs are never deleted.
 - **Public audits are capped before they create a lab.** At most 4 tools, 2 audits per repository in 24 hours, and
   no audit once a budget is spent. When the usage cannot be read, public audits are refused. The owners in
   `CRASHTEST_UNCAPPED_OWNERS` are never measured and never spend the public budget. `CRASHTEST_ALLOWED_OWNERS=*`
@@ -43,8 +44,24 @@ come from that scale:
 - a lab with no CPU figure, or one still running, counts as at least 8 minutes, so audits that start together cannot
   all pass against the same budget. A running lab reports 0 until it stops ([Live on Vercel](#live-on-vercel)).
 
-`vercel billing usage` is unavailable on Hobby ("no active subscription"), so the dashboard's own figure has not been
-checked against the sum.
+### Checked against the dashboard
+
+`vercel billing usage` is unavailable on Hobby ("no active subscription"), so the sum was checked by hand against the
+usage page of Vercel's dashboard, on 2026-12-03:
+
+- The dashboard showed 1 h 10 min of Sandbox Active CPU in 30 days, all in the `crashtest` project. The cap's sum
+  (`ct-` and `cn-` labs) was 37.68 minutes, and every listed sandbox together 43.02 minutes.
+- The unit is the same: on Nov 26 the two agree to the second (2 min 44 s against 2.74 minutes).
+- The gap is almost all Nov 30. The dashboard shows 24 min 12 s for that day, the listing 0.78 minutes: the earlier
+  live labs were deleted by hand that day, and **a deleted sandbox leaves `Sandbox.list` but still counts toward the
+  quota**. Dec 1 to 3 show small remainders (up to 1.8 minutes a day) with no listed sandbox behind them, most likely
+  deleted sandboxes too.
+
+So the budget variables keep their values. The cap sees less than the quota (that day, 70 of 300 real minutes
+against 37.68 of 240 in the cap's sum); the 60 minutes the project budget leaves unused cover the difference, and
+Nov 30's 24 minutes leave the 30-day window at the end of December. Crashtest never deletes a lab (the lab interface
+has a `remove()`, and nothing calls it), and it must not: a deleted lab drops out of the cap's sum but not out of the
+quota.
 
 ## The cap
 
@@ -213,8 +230,9 @@ The canary sessions and the refusal cost about US$0.004 of AI Gateway spend.
 
 ## Open
 
-- **The dashboard's Active CPU.** The budgets assume the dashboard counts what `totalActiveCpuDurationMs` sums. If
-  it counts otherwise, the two budget variables need new values; no code changes.
+- **The dashboard's Active CPU.** Resolved: the dashboard counts in the same unit as `totalActiveCpuDurationMs`, and
+  the only gap is sandboxes deleted by hand, which still count toward the quota
+  ([Checked against the dashboard](#checked-against-the-dashboard)). The budget variables keep their values.
 - **eve 1.7 in a sealed lab.** Resolved in M5: from eve 1.7.0 on, the lab builds the app with `eve build` and serves
   it with `eve start`, which needs no `just-bash` and resumes a session after a crash
   ([eve 1.7 findings](m5-eve17.md)). eve 1.7.0 keeps its failed canary comment.
