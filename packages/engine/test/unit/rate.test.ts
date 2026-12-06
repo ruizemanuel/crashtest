@@ -323,6 +323,12 @@ test("a changed field outside the identity, or a stable-id duplicate, keeps the 
   assert.equal(stable.recommendation, `Send an idempotency key built from business identity fields (\`title\`), not \`ctx.callId\`.${LOOKUP}`);
 });
 
+test("an endpoint expected more than once per call keeps the usual recommendation: its first and last bodies are different effects", () => {
+  const twoPosts = verdict({ cellId: "post-effect-fast-fresh", kind: "dup", dupClass: "fresh", stateChanges: 3, evidence: [{ endpoint: REFUNDS, count: 3, expected: 2, diffFields: ["orderId"] }] });
+  const rating = rate([verdict(), twoPosts]);
+  assert.match(rating.recommendation, /^Protect `execute` with a key built from identity fields/);
+});
+
 // --- recommendation by host -----------------------------------------------------------------------------------
 
 test("a stable duplicate on a host without idempotency keys gets the operation-ledger recommendation", () => {

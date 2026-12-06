@@ -99,9 +99,13 @@ function duplicateCopy(dups: CellVerdict[], identity: string[]): { summary: stri
   return { summary, recommendation, host };
 }
 
-/** The identity fields, in identity order and as code spans, that differed between repeats of a duplicated effect. */
+/**
+ * The identity fields, in identity order and as code spans, that differed between repeats of a duplicated effect.
+ * `diffFields` compares an endpoint's first and last request, so it says what a repeat changed only when the call
+ * expects at most one effect there; with more, the two may be different effects of one call.
+ */
 function changedIdentity(dups: CellVerdict[], identity: string[]): string[] {
-  const differing = new Set(dups.flatMap((cell) => cell.evidence.filter((e) => e.count > e.expected).flatMap((e) => e.diffFields)));
+  const differing = new Set(dups.flatMap((cell) => cell.evidence.filter((e) => e.count > e.expected && e.expected <= 1).flatMap((e) => e.diffFields)));
   return identity.filter((field) => differing.has(field)).map((field) => `\`${field}\``);
 }
 
