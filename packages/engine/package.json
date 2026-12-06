@@ -3,6 +3,25 @@
   "version": "0.1.0",
   "description": "Crash-test ratings for eve agents",
   "license": "MIT",
+  "author": "ruizemanuel",
+  "homepage": "https://github.com/ruizemanuel/crashtest/tree/main/packages/engine#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ruizemanuel/crashtest.git",
+    "directory": "packages/engine"
+  },
+  "bugs": {
+    "url": "https://github.com/ruizemanuel/crashtest/issues"
+  },
+  "keywords": [
+    "eve",
+    "ai-agents",
+    "durable-execution",
+    "crash-test",
+    "idempotency",
+    "testing",
+    "cli"
+  ],
   "type": "module",
   "bin": {
     "crashtest": "dist/cli.js"
@@ -17,7 +36,9 @@
     "LICENSE"
   ],
   "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run clean && npm run build",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/**/*.test.ts\"",

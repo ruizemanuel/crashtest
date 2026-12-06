@@ -24,6 +24,10 @@ and crashtest refuses them with a message that says which version is installed.
 npm install --save-dev eve-crashtest    # or: pnpm add -D eve-crashtest
 ```
 
+Or run it without installing: `npx eve-crashtest <command>`. Installed, the command is `crashtest`, and
+`npx crashtest` runs the local copy; without the package installed, `npx crashtest` would fetch an unrelated npm
+package named `crashtest`.
+
 From a checkout of this repository, run `pnpm install` and then `node packages/engine/src/cli.ts <command>`
 (Node runs the TypeScript sources directly).
 
@@ -39,14 +43,14 @@ configuration's `env` sets is used for real.
 
 ```sh
 cd my-eve-app
-npx crashtest plan     # which tools would run, without building or starting the app
-npx crashtest run      # crash-test every tool and write .crashtest/report.md
+npx eve-crashtest plan     # which tools would run, without building or starting the app
+npx eve-crashtest run      # crash-test every tool and write .crashtest/report.md
 ```
 
 In CI, after the app's dependencies are installed, fail the job when the agent rating is below a bar:
 
 ```sh
-npx crashtest run --min-stars 4
+npx eve-crashtest run --min-stars 4
 ```
 
 ## Commands
