@@ -17,18 +17,26 @@ ratings describe the lab, not production.
 
 ## It found real ones
 
-Two official eve templates, each crash-tested on a public fork that adds only a `crashtest.config.json`. The App
-audited the tool, proposed the fix, opened it as a pull request after approval, and audited the merged code again:
+Two official eve templates, each crash-tested on a public fork that adds only a `crashtest.config.json`. Both pin
+eve 1.2.0, so the lab ran them with `eve dev`. The App audited the tool, proposed the fix, opened it as a pull request
+after approval, and audited the merged code again:
 
 | Template | Tool | Audit | Fix | Re-audit | Reported to eve |
 | --- | --- | --- | --- | --- | --- |
 | Contentful | `create_contentful_entry` | [★☆☆☆☆](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/1#issuecomment-7349554593) | [PR #2](https://github.com/ruizemanuel/eve-contentful-agent-template/pull/2) | [★★★★★](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/3#issuecomment-7350307469) | [vercel/eve#7092](https://github.com/vercel/eve/issues/7092) |
 | Python | `create_task` | [★☆☆☆☆](https://github.com/ruizemanuel/eve-agent-python-template/issues/1#issuecomment-7460101134) | [PR #2](https://github.com/ruizemanuel/eve-agent-python-template/pull/2) | [★★★☆☆](https://github.com/ruizemanuel/eve-agent-python-template/issues/3#issuecomment-7462882625) | [vercel/eve#7398](https://github.com/vercel/eve/issues/7398) |
 
-The Python fix stops a replay of the same call, but when the model issues the call again it rewords `title`, the
-task's only identity, so no key the tool builds from its input can match the first call. The report says so and
-points at the service: the complete fix is an idempotency key or a client-chosen ID in the template's backend, which
-the upstream issue proposes.
+Both fixes wrap the call in an operation ledger. In the
+[Contentful re-audit](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/3#issuecomment-7350307469),
+a crash that cut the first attempt short got an `OUTCOME_UNKNOWN` error on resume instead of a second entry: the
+entry was created once, and the model was told to check before retrying. The Python fix stops eve's replay of the
+same call (the stable-id cell of the
+[first re-audit](https://github.com/ruizemanuel/eve-agent-python-template/issues/3#issuecomment-7460303416) is
+clean), but not a call that comes back with a new id: there the lab rewords `title`, as a real model may, and `title`
+is the task's only identity, so no key the tool builds from its input can match the first call. The
+[last re-audit's report](https://github.com/ruizemanuel/eve-agent-python-template/issues/3#issuecomment-7462882625)
+says so and points at the service: the complete fix is an idempotency key or a client-chosen ID in the template's
+backend, which the upstream issue proposes.
 
 From the [Contentful audit](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/1#issuecomment-7349554593):
 
@@ -43,8 +51,9 @@ From the [Contentful audit](https://github.com/ruizemanuel/eve-contentful-agent-
 > | post-effect-slow + retry | dup (seen 2 of 2) | 3/2 | interrupted | 2 |
 > | post-settle (2.5 s latency) | dup (seen 2 of 2) | 3/2 | interrupted | 2 |
 
-The cells count every effect: a run without a crash creates the entry and publishes it (2), and each crash added a
-second create (3). The runs, their times and their cost: [template forks findings](docs/findings/m5-template-forks.md).
+The finding counts the repeated create alone (2 where the baseline has 1). The cells count every effect: a run
+without a crash creates the entry and publishes it (2), and each crash added a second create (3). The runs, their
+times and their cost: [template forks findings](docs/findings/m5-template-forks.md).
 
 ## Try it
 
@@ -111,7 +120,7 @@ this snippet with the audited app's directory.
 One lane crash-tests one tool:
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Copy the app into a lab"] --> B["Overlay: scripted model, probe hook, fake provider"]
     B --> C["Two baseline runs without a crash"]
     C --> D["Crash cells: SIGKILL at a crash point"]
@@ -126,25 +135,31 @@ slow request, after eve records the call as settled), resumes it, approves whate
 the ledger with the baselines. Up to eve 1.6 the lab resumes with `eve dev --resume`; from eve 1.7.0 on it builds the
 app once with `eve build` and serves each cell with `eve start`, because since
 [eve PR #7010](https://github.com/vercel/eve/pull/7010) `eve dev` keeps sessions in memory
-([eve 1.7 findings](docs/findings/m5-eve17.md)). The engine is tested on eve 1.2.0, 1.5.0 and 1.7.0.
+([eve 1.7 findings](docs/findings/m5-eve17.md)). The engine is tested on eve 1.2.0, 1.5.0 and 1.7.0. The runtime
+changes what a crash shows: under `eve start`, eve tells the model about an interrupted call instead of running the
+step again, so the zoo's unprotected `naive` rates 1 star under `eve dev` and 3 under `eve start`
+([runtime](packages/engine/README.md#runtime)).
 
 | Stars | The tool, across the crash cells |
 | --- | --- |
-| ★★★★★ | Made exactly one state change in every cell, and the model always got a truthful result. |
+| ★★★★★ | Made exactly one state change in every cell, and the model always got a truthful result: a success, or an explicit uncertain-outcome error such as `OUTCOME_UNKNOWN`. |
 | ★★★★☆ | Never ran twice, but the model got a misleading result: an error although the effect happened, or a success although it did not. |
-| ★★★☆☆ | Ran twice only when the call came back with a new id: a replay with a new id, or a retry by the model. |
+| ★★★☆☆ | Ran twice only when the call came back with a new id: a replay with a new id, or a retry by the model. Under `eve start`, a tool with no protection lands here too. |
 | ★★☆☆☆ | Ran twice when the step was replayed with the same call id, but the tool requires approval. |
 | ★☆☆☆☆ | Ran twice when the step was replayed with the same call id. |
 
 The agent rating is the lowest rating among the evaluated tools; a tool that was not evaluated never counts as a
 pass. The engine's README describes the [cells](packages/engine/README.md#cells) and the
 [star ratings](packages/engine/README.md#star-ratings) in full. A fix is a codemod on a lab copy: an operation ledger
-keyed on the session, the turn, the tool and the business identity fields (never `ctx.callId` or free text), or an
-`Idempotency-Key` for a provider that honors one. It is proposed only when its own lane rates the tool higher and no
-cell gets a worse verdict.
+keyed on the session, the turn, the tool and the business identity fields (never `ctx.callId`, and by default never
+free text), or an `Idempotency-Key` for a provider that honors one. It is proposed only when its own lane rates the
+tool higher and no cell gets a worse verdict. The ledger keeps its records in a file in the lab; in production it
+needs a durable store (Upstash Redis), or the protection is off and the tool runs as it did before the fix. Every fix
+pull request says so.
 
-Each tool's lane runs in a copy of the app of its own, so up to four lanes run side by side in one lab and give the
-ratings of a serial run in less time (539 s instead of 1271 s for 21 tools). With `CRASHTEST_LANES=board`, the agent
+Each tool's lane runs in a copy of the app of its own, so lanes of different tools can run at the same time: the
+App runs up to four side by side in one lab, with the ratings of a serial run in less time (539 s instead of 1271 s
+for 21 tools). With `CRASHTEST_LANES=board`, the agent
 puts each lane on the team's Vercel Board as a task: workers claim them in parallel, a lane that needs a value only a
 person knows asks one question in the issue, and the report comes back to the thread when every lane is done. The
 [board findings](docs/findings/m4-board.md) have the measurements.
@@ -153,9 +168,9 @@ person knows asks one question in the issue, and the report comes back to the th
 
 | Primitive | Where Crashtest uses it |
 | --- | --- |
-| `defineAgent` | The agent runs without eve's default tools (target code runs only in the lab) and stops a session at US$0.50 or 40,000 output tokens: [`agent.ts`](apps/crashtest/agent/agent.ts). |
+| `defineAgent` | The agent runs without eve's default tools (target code runs only in the lab) and stops starting model calls at US$0.50 or 40,000 output tokens per usage window: [`agent.ts`](apps/crashtest/agent/agent.ts). |
 | GitHub channel | `onComment` starts a turn only for a mention by a person with write access on an allowed owner's repository, parses the request and hands it to the tools as auth attributes; credentials come from Vercel Connect: [`channels/github.ts`](apps/crashtest/agent/channels/github.ts). |
-| Workflow tools | Planning, fixing and the report are `defineWorkflowTool` steps with `"use workflow"` and durable `sleep`: [`plan_audit.ts`](apps/crashtest/agent/tools/plan_audit.ts), [`prepare_fix.ts`](apps/crashtest/agent/tools/prepare_fix.ts), [`aggregate_report.ts`](apps/crashtest/agent/tools/aggregate_report.ts). |
+| Workflow tools | The plan, each lane, the fix and the report are `defineWorkflowTool` workflows (`"use workflow"`) that start lab jobs in `"use step"` functions and wait for them with durable `sleep`: [`plan_audit.ts`](apps/crashtest/agent/tools/plan_audit.ts), [`run_lane.ts`](apps/crashtest/agent/tools/run_lane.ts), [`prepare_fix.ts`](apps/crashtest/agent/tools/prepare_fix.ts), [`aggregate_report.ts`](apps/crashtest/agent/tools/aggregate_report.ts), [`lib/lab-steps.ts`](apps/crashtest/agent/lib/lab-steps.ts). |
 | Approvals | `open_fix_pr` asks with `eve/tools/approval` before it opens the pull request: [`open_fix_pr.ts`](apps/crashtest/agent/tools/open_fix_pr.ts). |
 | Vercel Sandbox | One lab per audit, sealed with `deny-all` after the install: [`lib/lab.ts`](apps/crashtest/agent/lib/lab.ts), [`lib/vercel-lab.ts`](apps/crashtest/agent/lib/vercel-lab.ts). |
 | Board | `@eve/board` puts each lane on the board as a task for workers to claim: [`extensions/board.ts`](apps/crashtest/agent/extensions/board.ts), [`start_lanes.ts`](apps/crashtest/agent/tools/start_lanes.ts). |
@@ -225,7 +240,7 @@ the [engine's limits](packages/engine/README.md#limits) and the [agent's limits]
 
 ## Development
 
-Node.js 24 and pnpm 12 (the version in `packageManager`):
+Node.js 24.2 or later and pnpm 12 (the version in `packageManager`):
 
 ```sh
 pnpm install

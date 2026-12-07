@@ -8,9 +8,9 @@ the ratings describe the lab only):
   crash replayed the call; the App proposed a ledger guard keyed on the configured identity, opened the pull request
   after approval, and the re-audit on the merged fork rated it 5 stars.
 - **Python: `create_task` went from 1 star to 3, and the rest of the fix belongs in the backend.** The same kind of
-  guard stops a replay of the same call. When the model issues the call again with a reworded `title`, the task's
-  only identity, a key built from it cannot match, so the task is created again. The complete fix is an idempotency
-  key or a client-chosen ID in the service.
+  guard stops eve's replay of the same call. When the call comes back with a new id and the lab rewords `title`, as
+  a real model may, a key built from the task's only identity cannot match, so the task is created again. The
+  complete fix is an idempotency key or a client-chosen ID in the service.
 - **The first Python audit ran all eight tools** although the comment named four: the agent's model called
   `plan_audit` without the list. Two compute tools that only POST a calculation rated a false 1 star. Since
   [PR #28](https://github.com/ruizemanuel/crashtest/pull/28) the tool list comes from the comment itself, parsed in
@@ -36,7 +36,7 @@ in the space `demo`) and names its identity: `contentTypeId`, `fields` and `spac
 | [Audit](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/1#issuecomment-7349554593), `audit . create_contentful_entry` | 14:56:35 → 15:01:02 | 1 star: 3 effects where the baseline has 2, in every crash cell, 2 of 2 runs each | 7.15 min (audit and fix) |
 | `fix` | 15:12:21 → 15:15:32 | Ledger guard, identity from the config, 1 → 5 stars in the lab | (same lab) |
 | `approve` | 15:16:45 → 15:17:00 | [PR #2](https://github.com/ruizemanuel/eve-contentful-agent-template/pull/2), merged by the fork's owner at 15:22:39 | — |
-| [Re-audit](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/3#issuecomment-7350307469) on the merged `main` | 15:23:03 → 15:25:45 | 5 stars: one state change per entry in every cell, and a truthful result | 1.44 min |
+| [Re-audit](https://github.com/ruizemanuel/eve-contentful-agent-template/issues/3#issuecomment-7350307469) on the merged `main` | 15:23:03 → 15:25:45 | 5 stars: no repeat in any cell, and a truthful result (see below) | 1.44 min |
 
 The tool creates the entry with `POST …/entries` and then publishes it: two effects in the baseline. After a crash the
 call ran again and posted the entry a second time, and Contentful gives the second entry a new ID. In the lab the
@@ -44,6 +44,12 @@ re-issued call keeps all three identity fields: the lab rewords only top-level s
 name, such as `title`, `text` or `description`, or listed in the config), and `fields` is an array while `space` and
 `contentTypeId` are IDs. A real model could still word a value inside `fields` differently when it issues the call
 again; the lab does not test that.
+
+In the re-audit, three cells show 1 of the baseline's 2 effects: the crash cut the first attempt short after the
+create, so the guard had recorded the attempt as started but not done, and the call that came back got an
+`OUTCOME_UNKNOWN` error telling the model to check before retrying. The entry was created once and not published,
+and the model was told so: a truthful result, which the 5-star rating requires. The post-settle cell, where the
+first attempt finished, shows both effects once.
 
 ## Python
 
@@ -83,12 +89,15 @@ named `create_task` alone and started one lane.
 ### Why the fix reaches 3 stars
 
 The fix wraps the POST in `once(opKey(ctx, { title: input.title }), …)`: a key on the session, the turn, the tool and
-the title. A call that comes back with that key gets the first result instead of a second task.
+the title. A call that comes back with that key gets the stored result when the first attempt finished, or an
+`OUTCOME_UNKNOWN` error that tells the model to check before retrying when the attempt was cut short, instead of a
+second task.
 
-- In the 15:57 re-audit the stable-id cell was clean: eve ran the step again with the same call id, and the guard
-  returned the first result. The other three cells still showed two tasks: the call came back with a new id, and
-  the lab reworded `title` (` (rewritten <n>)`), as a real model may when it issues a call again. The key changed,
-  and the task was created twice. A duplicate only with a new id is 3 stars.
+- In the 15:57 re-audit the stable-id cell was clean: eve ran the step again with the same call id, the crash had
+  cut the first attempt short, and the guard answered `OUTCOME_UNKNOWN` instead of posting again. The other three
+  cells still showed two tasks: the call came back with a new id, and the lab reworded `title` (` (rewritten <n>)`),
+  as a real model may when it issues a call again. The key changed, and the task was created twice. A duplicate
+  only with a new id is 3 stars.
 - In the 18:53 re-audit all four cells showed two tasks, every one with a new id. The stable-id cell came back as
   interrupted instead of replayed, so eve told the model about the call and the model issued it again; the guard
   stopped no cell in that run, and the rating is the same.
