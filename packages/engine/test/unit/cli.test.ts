@@ -46,7 +46,7 @@ function stderr(): Capture {
 test("--version prints the package version", async () => {
   const out = stdout();
   assert.equal(await main(["--version"]), 0);
-  assert.equal(out.text().trim(), "0.1.0");
+  assert.equal(out.text().trim(), "0.1.1");
 });
 
 test("the CLI runs from its TypeScript source", () => {
@@ -54,7 +54,7 @@ test("the CLI runs from its TypeScript source", () => {
   const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "cli.ts");
   const result = spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "0.1.0\n");
+  assert.equal(result.stdout, "0.1.1\n");
 });
 
 test("usage lists the report command", async () => {
