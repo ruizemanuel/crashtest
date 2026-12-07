@@ -59,8 +59,9 @@ times and their cost: [template forks findings](docs/findings/m5-template-forks.
 
 ### On GitHub
 
-The Crashtest GitHub App runs [this repository's eve agent](apps/crashtest) on Vercel. On a public repository where
-the App is installed and whose owner the deployment allows, a person with write access comments on an issue:
+The [Crashtest GitHub App](https://github.com/apps/eve-crashtest) runs [this repository's eve agent](apps/crashtest)
+on Vercel. Once the App is installed on a public repository whose owner the deployment allows, a person with write
+access comments on an issue:
 
 ```text
 @eve-crashtest audit [appDir] [tools…]   crash-test the eve app at appDir (default .), every tool or the named ones
