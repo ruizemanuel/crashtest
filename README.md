@@ -200,7 +200,8 @@ release above 1.5.0, rates the `naive` and `approval_naive` tools of the engine'
 
 Reported to eve from this work:
 
-- [vercel/eve#6987](https://github.com/vercel/eve/issues/6987): the Contentful template failed every turn. Closed.
+- [vercel/eve#6987](https://github.com/vercel/eve/issues/6987): the Contentful template failed every turn. Fixed by
+  the eve team in [vercel/eve#7101](https://github.com/vercel/eve/pull/7101).
 - [vercel/eve#7092](https://github.com/vercel/eve/issues/7092): the Contentful template's `create_contentful_entry`
   creates an entry twice when a crash replays the call.
 - [vercel/eve#7293](https://github.com/vercel/eve/issues/7293): `eve dev --resume` recovers nothing since 1.7.0, while
