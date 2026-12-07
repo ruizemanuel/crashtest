@@ -12,10 +12,12 @@ the ratings describe the lab only):
   only identity, a key built from it cannot match, so the task is created again. The complete fix is an idempotency
   key or a client-chosen ID in the service.
 - **The first Python audit ran all eight tools** although the comment named four: the agent's model called
-  `plan_audit` without the list. Two compute tools that only POST a calculation rated a false 1 star. Since [PR #28](https://github.com/ruizemanuel/crashtest/pull/28) the
-  tool list comes from the comment itself, parsed in code; the last re-audit named one tool and started one lane.
-- **The 3-star report now says why a key on `title` cannot help** and points at the service ([PR #28](https://github.com/ruizemanuel/crashtest/pull/28)'s engine change),
-  instead of recommending the identity key the fix already uses.
+  `plan_audit` without the list. Two compute tools that only POST a calculation rated a false 1 star. Since
+  [PR #28](https://github.com/ruizemanuel/crashtest/pull/28) the tool list comes from the comment itself, parsed in
+  code; the last re-audit named one tool and started one lane.
+- **The 3-star report now says why a key on `title` cannot help** and points at the service (an engine change in
+  [PR #28](https://github.com/ruizemanuel/crashtest/pull/28)), instead of recommending the identity key the fix already
+  uses.
 - **Cost:** 8.59 minutes of Sandbox Active CPU for Contentful (two labs) and 27.65 for Python (four labs).
 - **Upstream:** both duplicates are reported to eve, with the forks' reports as evidence:
   [vercel/eve#7092](https://github.com/vercel/eve/issues/7092) (Contentful) and
@@ -73,9 +75,10 @@ The comment named four tools, but the agent's model (Claude Haiku) called `plan_
 ran every authored tool. `analyze_text` and `compute_stats` POST to the backend's `/tools/analyze-text` and
 `/tools/stats`, which compute a result and change nothing, so their 1-star ratings were false: in the lab every POST to
 a host outside the catalog counts as a state change. The fork's config now lists those endpoints under
-`effects.ignore`, and the audit ran again with the four task tools. Since [PR #28](https://github.com/ruizemanuel/crashtest/pull/28) the agent reads the tool list from the
-comment in code (`parseRequest` in `apps/crashtest/agent/lib/github.ts`) whenever every name is a planned tool; the
-18:50 re-audit named `create_task` alone and started one lane.
+`effects.ignore`, and the audit ran again with the four task tools. Since
+[PR #28](https://github.com/ruizemanuel/crashtest/pull/28) the agent reads the tool list from the comment in code
+(`parseRequest` in `apps/crashtest/agent/lib/github.ts`) whenever every name is a planned tool; the 18:50 re-audit
+named `create_task` alone and started one lane.
 
 ### Why the fix reaches 3 stars
 
