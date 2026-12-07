@@ -241,4 +241,6 @@ The canary sessions and the refusal cost about US$0.004 of AI Gateway spend.
   ([eve 1.7 findings](m5-eve17.md)). eve 1.7.0 keeps its failed canary comment.
 - **A release thread whose session dies before replying counts as seen.** The schedule never retries that version.
   Whether deleting the thread lets a later run open it again, given the send's idempotency key, is not checked.
-- **The refusal's local command** names `npx eve-crashtest`, which works once the package is on npm.
+- **The refusal's local command** names `npx eve-crashtest`. Resolved in M5: `eve-crashtest` 0.1.0 is on
+  [npm](https://www.npmjs.com/package/eve-crashtest), and `npx eve-crashtest` ran from an empty folder and, without an
+  install, on `examples/acme-support` in `node:24-bookworm` (`plan` found 6 tools; `lane refund_payment` rated 1 star).
