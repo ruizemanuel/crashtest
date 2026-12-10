@@ -6,6 +6,8 @@ Crash-test ratings for eve agents: kill -9 mid-turn, catch tools that fire twice
 [![npm](https://img.shields.io/npm/v/eve-crashtest)](https://www.npmjs.com/package/eve-crashtest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+**Demo:** [the 2-minute video on YouTube](https://youtu.be/jQzWjqAhqGw).
+
 ## Why
 
 eve's durable sessions resume after a crash, but recovery does not make external effects exactly-once: a step that
@@ -196,6 +198,7 @@ release above 1.5.0, rates the `naive` and `approval_naive` tools of the engine'
 | 1.6.1 | `eve dev` | [Unchanged](https://github.com/ruizemanuel/crashtest/issues/21#issuecomment-7392344365) |
 | 1.7.0 | `eve dev` | [Failed](https://github.com/ruizemanuel/crashtest/issues/21#issuecomment-7392473591): a gap in the lab, not a recovery regression in eve ([why](https://github.com/ruizemanuel/crashtest/issues/21#issuecomment-7413709239)) |
 | 1.8.0, 1.9.0 | `eve start` | Unchanged ([on the issue](https://github.com/ruizemanuel/crashtest/issues/21#issuecomment-7413709239), [findings](docs/findings/m5-eve17.md#the-release-canary-under-eve-start)) |
+| 1.10.0 | `eve start` | [Unchanged](https://github.com/ruizemanuel/crashtest/issues/21#issuecomment-7521819943); the schedule's hand-off to the issue failed, so the result was posted by hand |
 
 ## Found along the way
 
@@ -204,7 +207,8 @@ Reported to eve from this work:
 - [vercel/eve#6987](https://github.com/vercel/eve/issues/6987): the Contentful template failed every turn. Fixed by
   the eve team in [vercel/eve#7101](https://github.com/vercel/eve/pull/7101).
 - [vercel/eve#7092](https://github.com/vercel/eve/issues/7092): the Contentful template's `create_contentful_entry`
-  creates an entry twice when a crash replays the call.
+  creates an entry twice when a crash replays the call. The eve team's fix is in review in
+  [vercel/eve#7173](https://github.com/vercel/eve/pull/7173).
 - [vercel/eve#7293](https://github.com/vercel/eve/issues/7293): `eve dev --resume` recovers nothing since 1.7.0, while
   the CLI and the docs still promise local recovery.
 - [vercel/eve#7398](https://github.com/vercel/eve/issues/7398): the Python template's `create_task` creates the task
